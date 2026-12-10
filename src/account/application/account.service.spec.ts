@@ -87,13 +87,16 @@ describe('AccountService.deleteAccount', () => {
       'models/2.stl',
     ]);
     expect(filesService.removeByPrefix).toHaveBeenCalledWith('chat/42/');
+    expect(filesService.removeByPrefix).toHaveBeenCalledWith('meshy/42/');
   });
 
-  it('파일 삭제가 실패해도 탈퇴는 성공한다', async () => {
+  it('파일 삭제가 실패해도 탈퇴는 성공하고 나머지 파일은 계속 지운다', async () => {
     filesService.removeObjects.mockRejectedValue(new Error('minio down'));
 
     await expect(service.deleteAccount(userId)).resolves.toBeUndefined();
     expect(calls).toContain(`delete:${User.name}`);
+    expect(filesService.removeByPrefix).toHaveBeenCalledWith('chat/42/');
+    expect(filesService.removeByPrefix).toHaveBeenCalledWith('meshy/42/');
   });
 
   it('세션 폐기가 실패하면 DB 데이터를 지우지 않는다', async () => {
