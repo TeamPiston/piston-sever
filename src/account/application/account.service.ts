@@ -47,13 +47,21 @@ export class AccountService {
       await manager.delete(User, { userId });
     });
 
-    try {
-      await this.filesService.removeObjects(
+    // 하나가 실패해도 나머지 파일은 지우도록 각각 시도한다.
+    const results = await Promise.allSettled([
+      this.filesService.removeObjects(
         printTasks.map((task) => `models/${task.id}.stl`),
-      );
-      await this.filesService.removeByPrefix(`chat/${userId}/`);
-    } catch (error) {
-      this.logger.error(`[${userId}] 탈퇴 사용자 파일 삭제 실패`, error);
+      ),
+      this.filesService.removeByPrefix(`chat/${userId}/`),
+      this.filesService.removeByPrefix(`meshy/${userId}/`),
+    ]);
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        this.logger.error(
+          `[${userId}] 탈퇴 사용자 파일 삭제 실패`,
+          result.reason,
+        );
+      }
     }
   }
 }
