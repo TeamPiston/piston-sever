@@ -35,6 +35,7 @@ describe('저장소 파일 다운로드 (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .get(`/files/${bucket}/${key}`)
+      .responseType('blob')
       .expect(200);
     expect(res.headers['content-type']).toContain('model/stl');
     expect(Buffer.from(res.body as Buffer).toString()).toBe('solid e2e');
