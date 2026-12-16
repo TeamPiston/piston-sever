@@ -10,6 +10,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import {
@@ -28,6 +29,7 @@ const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 export class MeshyController {
   constructor(private readonly meshyService: MeshyService) {}
 
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @Post('text-to-3d')
   @HttpCode(202)
   textTo3d(
@@ -37,6 +39,7 @@ export class MeshyController {
     return this.meshyService.startFromText(user.userId, dto.prompt);
   }
 
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @Post('image-to-3d')
   @HttpCode(202)
   @UseInterceptors(

@@ -8,6 +8,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ChatService } from './application/chat.service';
@@ -28,6 +29,8 @@ export class ChatController {
    * 사용자 메시지(+선택적 이미지)를 전송하고 AI 대화 응답을 받는다(`POST /chats/messages`).
    * 이 엔드포인트는 3D 출력 큐를 건드리지 않으며 응답의 jobId는 항상 null이다.
    */
+  // 유료(OpenAI) 호출이라 사용자당 1분 10회로 제한한다.
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post('messages')
   @UseInterceptors(
     FileInterceptor('image', {
@@ -61,6 +64,7 @@ export class ChatController {
    * "출력하기" 버튼 클릭 시 호출되는 3D 출력 트리거(`POST /chats/generate`).
    * 이 엔드포인트에서만 3D 출력 파이프라인 큐에 job이 등록된다.
    */
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @Post('generate')
   async generate(
     @CurrentUser() user: { userId: string },

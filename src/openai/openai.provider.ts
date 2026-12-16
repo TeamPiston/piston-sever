@@ -12,7 +12,10 @@ export const openaiProvider = {
   provide: OPENAI_CLIENT,
   useFactory: (configService: ConfigService): OpenAI | null => {
     const apiKey = configService.get<string>('OPENAI_API_KEY');
-    return apiKey ? new OpenAI({ apiKey }) : null;
+    // SDK 기본값(10분 대기, 2회 재시도)은 요청이 오래 묶이고 실패 시 과금이 반복된다.
+    return apiKey
+      ? new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 })
+      : null;
   },
   inject: [ConfigService],
 };

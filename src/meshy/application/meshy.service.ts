@@ -2,12 +2,15 @@ import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Injectable,
   InternalServerErrorException,
   Logger,
   NotFoundException,
   RequestTimeoutException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
@@ -44,6 +47,12 @@ function activeKey(userId: string): string {
   return `meshy-active:${userId}`;
 }
 
+/** 첫 생성부터 24시간 동안의 생성 횟수. */
+function dailyKey(userId: string): string {
+  return `meshy-daily:${userId}`;
+}
+const DAILY_WINDOW_SECONDS = 24 * 60 * 60;
+
 /**
  * Meshy 3D 생성을 비동기로 처리한다. 요청 안에서는 Meshy 작업 생성(과금 시점)만 하고,
  * 폴링과 STL 업로드는 BullMQ 작업에서 처리한다. 사용자당 진행 중인 생성은 1개로 제한해
@@ -56,6 +65,7 @@ export class MeshyService {
   constructor(
     private readonly meshyApiClient: MeshyApiClient,
     private readonly filesService: FilesService,
+    private readonly configService: ConfigService,
     @InjectQueue(MESHY_GENERATION_QUEUE)
     private readonly queue: Queue<
       MeshyGenerationJobData,
@@ -149,10 +159,24 @@ export class MeshyService {
       });
     }
 
+    // 유료 생성 남용을 막는 사용자별 하루 상한. 409(진행 중)로 막힌 요청은 세지 않는다.
+    const limit = Number(this.configService.get('MESHY_DAILY_LIMIT')) || 10;
+    const used = await redis.incr(dailyKey(userId));
+    if (used === 1) await redis.expire(dailyKey(userId), DAILY_WINDOW_SECONDS);
+    if (used > limit) {
+      await redis.decr(dailyKey(userId));
+      await redis.eval(RELEASE_IF_MATCHES, 1, key, marker);
+      throw new HttpException(
+        `3D 생성은 하루 ${limit}회까지 가능합니다.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     let meshyTaskId: string;
     try {
       meshyTaskId = await createMeshyTask();
     } catch (error) {
+      await redis.decr(dailyKey(userId));
       await redis.eval(RELEASE_IF_MATCHES, 1, key, marker);
       throw error;
     }

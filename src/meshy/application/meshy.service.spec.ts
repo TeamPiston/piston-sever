@@ -1,4 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
 import { FilesService } from '../../files/application/files.service';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../infrastructure/meshy-generation.queue';
 import { MeshyService } from './meshy.service';
 
-/** SET NX/EX, GET, 비교 후 삭제(eval)만 흉내 내는 인메모리 Redis. */
+/** SET NX/EX, GET, INCR/DECR/EXPIRE, 비교 후 삭제(eval)만 흉내 내는 인메모리 Redis. */
 function fakeRedis() {
   const store = new Map<string, string>();
   return {
@@ -22,6 +23,17 @@ function fakeRedis() {
       return Promise.resolve('OK');
     }),
     get: jest.fn((key: string) => Promise.resolve(store.get(key) ?? null)),
+    incr: jest.fn((key: string) => {
+      const next = Number(store.get(key) ?? 0) + 1;
+      store.set(key, String(next));
+      return Promise.resolve(next);
+    }),
+    decr: jest.fn((key: string) => {
+      const next = Number(store.get(key) ?? 0) - 1;
+      store.set(key, String(next));
+      return Promise.resolve(next);
+    }),
+    expire: jest.fn(() => Promise.resolve(1)),
     eval: jest.fn((_script: string, _n: number, key: string, value: string) => {
       if (store.get(key) !== value) return Promise.resolve(0);
       store.delete(key);
@@ -59,6 +71,7 @@ describe('MeshyService', () => {
     service = new MeshyService(
       meshy as unknown as MeshyApiClient,
       files as unknown as FilesService,
+      { get: () => '2' } as unknown as ConfigService,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
     );
   });
@@ -172,5 +185,25 @@ describe('MeshyService', () => {
       expect.any(Buffer),
       'model/stl',
     );
+  });
+
+  it('하루 상한(MESHY_DAILY_LIMIT)을 넘으면 429이고 Meshy 작업을 만들지 않는다', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await service.startFromText('u1', 'cube');
+      redis.store.delete('meshy-active:u1'); // 이전 생성이 끝난 것으로 둔다
+    }
+
+    await expect(service.startFromText('u1', 'cube')).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(meshy.createTextTo3DTask).toHaveBeenCalledTimes(2);
+    expect(redis.store.has('meshy-active:u1')).toBe(false);
+  });
+
+  it('Meshy 작업 생성이 실패하면 하루 횟수를 돌려준다', async () => {
+    meshy.createTextTo3DTask.mockRejectedValueOnce(new Error('meshy down'));
+
+    await expect(service.startFromText('u1', 'cube')).rejects.toThrow();
+    expect(redis.store.get('meshy-daily:u1')).toBe('0');
   });
 });

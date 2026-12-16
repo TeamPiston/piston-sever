@@ -83,7 +83,7 @@ export class ChatService {
 
     const contextSize = this.configService.get<number>(
       'CHAT_HISTORY_CONTEXT_SIZE',
-      20,
+      10,
     );
     const history = await this.chatMessageRepository
       .createQueryBuilder('chat')
