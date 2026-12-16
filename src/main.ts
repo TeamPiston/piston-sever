@@ -1,4 +1,5 @@
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import axios from 'axios';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -24,6 +25,18 @@ async function bootstrap() {
     origin: resolveCorsOrigin(configService.get<string>('CORS_ORIGIN')),
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  // 배포 시 SIGTERM을 받으면 큐 워커·DB 연결을 정리하고 종료한다.
+  app.enableShutdownHooks();
   await app.listen(process.env.PORT ?? 3000);
 }
-bootstrap();
+
+// 프린터·Meshy 호출이 응답 없이 멈추면 큐 워커가 영원히 묶인다. 개별 timeout이 없는 호출의 상한.
+axios.defaults.timeout = 2 * 60_000;
+// 워커 이벤트 핸들러 등에서 놓친 rejection 하나로 프로세스 전체가 죽지 않게 한다.
+process.on('unhandledRejection', (reason) => {
+  new Logger('Process').error('처리되지 않은 Promise 거부', reason);
+});
+bootstrap().catch((error) => {
+  new Logger('Bootstrap').error('서버 시작 실패', error);
+  process.exit(1);
+});

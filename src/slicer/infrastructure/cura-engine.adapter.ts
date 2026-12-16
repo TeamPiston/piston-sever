@@ -42,6 +42,11 @@ export class CuraEngineAdapter {
     ].join(' ');
 
     this.logger.log(`CuraEngine 실행: ${cmd}`);
-    await execAsync(cmd);
+    // GPT가 만든 SCAD가 렌더링에 몇 시간씩 걸리면 출력 큐 전체가 멈추므로 시간을 제한한다.
+    await execAsync(cmd, {
+      timeout: 3 * 60_000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 10 * 1024 * 1024,
+    });
   }
 }
