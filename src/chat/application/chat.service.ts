@@ -121,11 +121,9 @@ export class ChatService {
     prompt: string,
     printerId?: string,
   ): Promise<ChatResult> {
-    const { jobId } = await this.queueService.createPrintTask(
-      userId,
-      prompt,
+    const { jobId } = await this.queueService.createPrintTask(userId, prompt, {
       printerId,
-    );
+    });
 
     const row = await this.chatMessageRepository.save(
       this.chatMessageRepository.create({

@@ -92,6 +92,35 @@ export class FilesService implements OnModuleInit {
     }
   }
 
+  /** 설정된 버킷에 key 오브젝트가 있는지 확인한다. */
+  async exists(key: string): Promise<boolean> {
+    const bucket = this.configService.get<string>(
+      'MINIO_BUCKET',
+      'piston-files',
+    );
+    try {
+      await this.minioClient.statObject(bucket, key);
+      return true;
+    } catch (error) {
+      if (error instanceof S3Error && NOT_FOUND_CODES.has(error.code ?? '')) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  /** 설정된 버킷의 key 오브젝트를 버퍼로 읽는다. */
+  async downloadBuffer(key: string): Promise<Buffer> {
+    const bucket = this.configService.get<string>(
+      'MINIO_BUCKET',
+      'piston-files',
+    );
+    const stream = await this.minioClient.getObject(bucket, key);
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    return Buffer.concat(chunks);
+  }
+
   /**
    * 로컬 디스크의 파일을 MinIO의 지정된 key로 업로드하고 공개 접근 URL을 반환한다.
    */

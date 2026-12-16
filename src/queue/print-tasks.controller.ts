@@ -27,7 +27,7 @@ export class PrintTasksController {
     const { printTask } = await this.queueService.createPrintTask(
       user.userId,
       dto.artworkName,
-      dto.printerId,
+      { printerId: dto.printerId, meshyTaskId: dto.meshyTaskId },
     );
     return printTask;
   }
