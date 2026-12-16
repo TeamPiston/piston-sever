@@ -116,8 +116,16 @@ export class ChatService {
   /**
    * "출력하기" 버튼 클릭 시 호출되는 3D 출력 트리거. 이 경로에서만 큐에 job이 등록된다.
    */
-  async generate(userId: string, prompt: string): Promise<ChatResult> {
-    const { jobId } = await this.queueService.createPrintTask(userId, prompt);
+  async generate(
+    userId: string,
+    prompt: string,
+    printerId?: string,
+  ): Promise<ChatResult> {
+    const { jobId } = await this.queueService.createPrintTask(
+      userId,
+      prompt,
+      printerId,
+    );
 
     const row = await this.chatMessageRepository.save(
       this.chatMessageRepository.create({

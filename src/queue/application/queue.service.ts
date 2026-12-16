@@ -33,13 +33,19 @@ export class QueueService {
   async createPrintTask(
     userId: string,
     artworkName: string,
+    printerId?: string,
   ): Promise<{ printTask: PrintTask; jobId: string }> {
+    // 본인 프린터인지 요청 시점에 확인한다(없으면 404, 남의 것이면 403).
+    const printer = printerId
+      ? await this.printerService.findOneOwned(userId, printerId)
+      : null;
     const jobId = randomUUID();
     const printTask = await this.printTasks.save(
       this.printTasks.create({
         userId,
         artworkName,
         jobId,
+        printerName: printer?.name ?? null,
         status: 'PRINTING',
       }),
     );
@@ -50,6 +56,7 @@ export class QueueService {
         printTaskId: printTask.id,
         userId,
         prompt: artworkName,
+        printerId: printer?.printerId,
         stage: 'generate',
       } satisfies PrintJobData,
       { jobId, attempts: 3, backoff: { type: 'exponential', delay: 3000 } },
@@ -102,8 +109,11 @@ export class QueueService {
       if (state === 'waiting' || state === 'delayed') {
         await job.remove();
       } else if ((job.data as PrintJobData).stage === 'printing') {
+        const { printerId } = job.data as PrintJobData;
         try {
-          await this.printerService.cancel();
+          await (printerId
+            ? this.printerService.cancelOnPrinter(userId, printerId)
+            : this.printerService.cancel());
         } catch (error) {
           this.logger.warn(
             `프린터 취소 요청 실패: ${(error as Error).message}`,

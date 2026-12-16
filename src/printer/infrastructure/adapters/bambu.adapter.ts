@@ -40,6 +40,12 @@ export class BambuAdapter implements PrinterPort {
     });
   }
 
+  async cancelPrint(): Promise<void> {
+    await this.publish({
+      print: { sequence_id: '0', command: 'stop', param: '' },
+    });
+  }
+
   async getStatus(): Promise<string> {
     return new Promise((resolve) => {
       const client = this.connect();

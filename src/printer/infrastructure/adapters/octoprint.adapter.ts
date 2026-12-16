@@ -24,6 +24,14 @@ export class OctoPrintAdapter implements PrinterPort {
     );
   }
 
+  async cancelPrint(): Promise<void> {
+    await axios.post(
+      `${this.url}/api/job`,
+      { command: 'cancel' },
+      { headers: { 'X-Api-Key': this.apiKey } },
+    );
+  }
+
   async getStatus(): Promise<string> {
     try {
       const response = await axios.get<{ state?: { text?: string } }>(

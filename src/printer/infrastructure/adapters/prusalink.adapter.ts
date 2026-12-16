@@ -24,6 +24,18 @@ export class PrusaLinkAdapter implements PrinterPort {
     });
   }
 
+  async cancelPrint(): Promise<void> {
+    const headers = { 'X-Api-Key': this.apiKey };
+    // PrusaLink v1은 취소에 현재 작업 id가 필요하다. 진행 중인 작업이 없으면 204를 준다.
+    const response = await axios.get<{ id?: number } | ''>(
+      `${this.url}/api/v1/job`,
+      { headers },
+    );
+    const jobId = response.data ? response.data.id : undefined;
+    if (jobId === undefined) return;
+    await axios.delete(`${this.url}/api/v1/job/${jobId}`, { headers });
+  }
+
   async getStatus(): Promise<string> {
     try {
       const response = await axios.get<{ printer?: { state?: string } }>(
