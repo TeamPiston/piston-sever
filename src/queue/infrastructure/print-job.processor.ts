@@ -2,17 +2,23 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Job } from 'bullmq';
+import * as fs from 'fs/promises';
+import * as path from 'path';
 import { Repository } from 'typeorm';
 import { FilesService } from '../../files/application/files.service';
 import { OpenscadService } from '../../openscad/application/openscad.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
+import { normalizeStl } from '../../slicer/application/stl-normalize';
 import { PrintTask } from '../entities/print-task.entity';
 
 /**
  * 출력 파이프라인 작업을 처리하는 BullMQ 큐의 이름.
  */
 export const PRINT_PIPELINE_QUEUE = 'print-pipeline';
+
+/** shortcut: Meshy 모델은 가장 긴 변을 80mm로 고정 출력한다. 사용자가 크기를 고르게 되면 요청값으로 받는다. */
+const MODEL_SIZE_MM = 80;
 
 /**
  * 출력 파이프라인 작업(job)의 데이터 구조.
@@ -26,6 +32,8 @@ export interface PrintJobData {
   prompt: string;
   /** 출력할 등록 프린터. 없으면 env의 기본 프린터(MOONRAKER_URL)로 보낸다. */
   printerId?: string;
+  /** 생성 대신 출력할 MinIO의 STL key(Meshy 결과). 있으면 SCAD 생성을 건너뛴다. */
+  sourceKey?: string;
   /** 파이프라인의 현재 진행 단계. */
   stage: 'generate' | 'slice' | 'print' | 'printing' | 'done';
   /** 생성된 SCAD 파일 경로 (생성 단계 완료 후 설정). */
@@ -80,15 +88,30 @@ export class PrintJobProcessor extends WorkerHost {
 
     // generate → STL (이미 완료된 경우 건너뜀)
     if (!stlPath) {
-      this.logger.log(`[${printTaskId}] SCAD 생성 시작`);
-      const scadPath = await this.openscadService.generateScad(
-        prompt,
-        String(printTaskId),
-      );
-      stlPath = await this.openscadService.convertToStl(
-        scadPath,
-        String(printTaskId),
-      );
+      let scadPath: string | undefined;
+      if (job.data.sourceKey) {
+        this.logger.log(
+          `[${printTaskId}] 저장된 모델 준비: ${job.data.sourceKey}`,
+        );
+        stlPath = path.join(
+          await this.filesService.resolveOutputDir(),
+          `${printTaskId}.stl`,
+        );
+        const source = await this.filesService.downloadBuffer(
+          job.data.sourceKey,
+        );
+        await fs.writeFile(stlPath, normalizeStl(source, MODEL_SIZE_MM));
+      } else {
+        this.logger.log(`[${printTaskId}] SCAD 생성 시작`);
+        scadPath = await this.openscadService.generateScad(
+          prompt,
+          String(printTaskId),
+        );
+        stlPath = await this.openscadService.convertToStl(
+          scadPath,
+          String(printTaskId),
+        );
+      }
 
       let modelUrl: string | undefined;
       try {

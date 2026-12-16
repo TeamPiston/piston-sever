@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import type { Repository } from 'typeorm';
+import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
 import type { PrintTask } from '../entities/print-task.entity';
 import { QueueService } from './queue.service';
@@ -19,6 +20,7 @@ describe('QueueService 출력 대상 프린터', () => {
     cancel: jest.Mock;
     cancelOnPrinter: jest.Mock;
   };
+  let filesService: { exists: jest.Mock };
   let service: QueueService;
 
   beforeEach(() => {
@@ -38,15 +40,17 @@ describe('QueueService 출력 대상 프린터', () => {
       cancel: jest.fn(),
       cancelOnPrinter: jest.fn(),
     };
+    filesService = { exists: jest.fn(() => Promise.resolve(true)) };
     service = new QueueService(
       queue as unknown as Queue,
       printTasks as unknown as Repository<PrintTask>,
       printerService as unknown as PrinterService,
+      filesService as unknown as FilesService,
     );
   });
 
   it('printerId가 있으면 소유를 확인하고 job과 PrintTask에 프린터를 남긴다', async () => {
-    await service.createPrintTask(userId, '거치대', '3');
+    await service.createPrintTask(userId, '거치대', { printerId: '3' });
 
     expect(printerService.findOneOwned).toHaveBeenCalledWith(userId, '3');
     expect(printTasks.create).toHaveBeenCalledWith(
@@ -74,7 +78,28 @@ describe('QueueService 출력 대상 프린터', () => {
     printerService.findOneOwned.mockRejectedValue(new NotFoundException());
 
     await expect(
-      service.createPrintTask(userId, '거치대', '9'),
+      service.createPrintTask(userId, '거치대', { printerId: '9' }),
+    ).rejects.toThrow(NotFoundException);
+    expect(printTasks.save).not.toHaveBeenCalled();
+    expect(queue.add).not.toHaveBeenCalled();
+  });
+
+  it('meshyTaskId가 있으면 본인 Meshy STL을 출력 원본으로 넘긴다', async () => {
+    await service.createPrintTask(userId, '고양이', { meshyTaskId: 'abc-1' });
+
+    expect(filesService.exists).toHaveBeenCalledWith('meshy/7/abc-1.stl');
+    expect(queue.add).toHaveBeenCalledWith(
+      'print-job',
+      expect.objectContaining({ sourceKey: 'meshy/7/abc-1.stl' }),
+      expect.anything(),
+    );
+  });
+
+  it('본인 경로에 Meshy STL이 없으면 404이고 작업을 만들지 않는다', async () => {
+    filesService.exists.mockResolvedValue(false);
+
+    await expect(
+      service.createPrintTask(userId, '고양이', { meshyTaskId: 'other' }),
     ).rejects.toThrow(NotFoundException);
     expect(printTasks.save).not.toHaveBeenCalled();
     expect(queue.add).not.toHaveBeenCalled();

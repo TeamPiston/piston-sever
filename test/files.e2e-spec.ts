@@ -39,6 +39,11 @@ describe('저장소 파일 다운로드 (e2e)', () => {
       .expect(200);
     expect(res.headers['content-type']).toContain('model/stl');
     expect(Buffer.from(res.body as Buffer).toString()).toBe('solid e2e');
+
+    // Meshy 모델 출력이 쓰는 존재 확인·다운로드
+    expect(await files.exists(key)).toBe(true);
+    expect(await files.exists('meshy/none.stl')).toBe(false);
+    expect((await files.downloadBuffer(key)).toString()).toBe('solid e2e');
   });
 
   it('없는 파일이나 다른 버킷은 404', async () => {
