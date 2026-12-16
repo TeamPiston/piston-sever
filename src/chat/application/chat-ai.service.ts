@@ -3,6 +3,7 @@ import {
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { OpenAI } from 'openai';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { OPENAI_CLIENT } from '../../openai/openai.provider';
@@ -26,7 +27,10 @@ export function toBase64DataUri(buffer: Buffer, mimeType: string): string {
  */
 @Injectable()
 export class ChatAiService {
-  constructor(@Inject(OPENAI_CLIENT) private readonly openai: OpenAI | null) {}
+  constructor(
+    @Inject(OPENAI_CLIENT) private readonly openai: OpenAI | null,
+    private readonly configService: ConfigService,
+  ) {}
 
   /**
    * 최근 대화 히스토리와 현재 메시지(및 선택적 이미지)를 바탕으로 자연어 응답을 생성한다.
@@ -55,15 +59,22 @@ export class ChatAiService {
         content: currentImageDataUri
           ? [
               { type: 'text', text: currentMessage },
-              { type: 'image_url', image_url: { url: currentImageDataUri } },
+              // low는 이미지 크기와 상관없이 고정 85토큰이다(high는 큰 사진에서 1,000토큰 이상).
+              {
+                type: 'image_url',
+                image_url: { url: currentImageDataUri, detail: 'low' },
+              },
             ]
           : currentMessage,
       },
     ];
 
     const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o',
+      // 대화 보조라 작은 모델로 충분하다. 출력 품질이 중요한 SCAD 생성은 gpt-4o를 그대로 쓴다.
+      model:
+        this.configService.get<string>('OPENAI_CHAT_MODEL') || 'gpt-4o-mini',
       messages,
+      max_completion_tokens: 800,
     });
 
     const content = response.choices[0]?.message.content;

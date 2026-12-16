@@ -40,7 +40,7 @@ export class MeshyApiClient {
   async createTextTo3DTask(prompt: string): Promise<string> {
     const response = await axios.post<{ result: string }>(
       `${MESHY_BASE_URL}/openapi/v2/text-to-3d`,
-      { mode: 'preview', prompt },
+      { mode: 'preview', prompt, ...this.modelOption() },
       { headers: this.authHeaders() },
     );
     return response.data.result;
@@ -57,7 +57,8 @@ export class MeshyApiClient {
   async createImageTo3DTask(imageUrl: string): Promise<string> {
     const response = await axios.post<{ result: string }>(
       `${MESHY_BASE_URL}/openapi/v1/image-to-3d`,
-      { image_url: imageUrl },
+      // 출력은 단색 필라멘트라 텍스처가 필요 없다(텍스처 30 → 메시만 20 크레딧).
+      { image_url: imageUrl, should_texture: false, ...this.modelOption() },
       { headers: this.authHeaders() },
     );
     return response.data.result;
@@ -93,5 +94,11 @@ export class MeshyApiClient {
       throw new Error('MESHY_API_KEY가 설정되지 않았습니다.');
     }
     return { Authorization: `Bearer ${apiKey}` };
+  }
+
+  /** MESHY_AI_MODEL(예: meshy-6-lite, 5크레딧)이 있으면 쓰고, 없으면 Meshy 기본 모델(latest, 20크레딧). */
+  private modelOption(): { ai_model?: string } {
+    const model = this.configService.get<string>('MESHY_AI_MODEL');
+    return model ? { ai_model: model } : {};
   }
 }
