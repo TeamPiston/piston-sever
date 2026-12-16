@@ -66,6 +66,6 @@ export class ChatController {
     @CurrentUser() user: { userId: string },
     @Body() dto: ChatGenerateDto,
   ) {
-    return this.chatService.generate(user.userId, dto.prompt);
+    return this.chatService.generate(user.userId, dto.prompt, dto.printerId);
   }
 }

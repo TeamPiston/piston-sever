@@ -24,6 +24,8 @@ export interface PrintJobData {
   userId: string;
   /** SCAD 코드 생성에 사용되는 원본 프롬프트(또는 작품명). */
   prompt: string;
+  /** 출력할 등록 프린터. 없으면 env의 기본 프린터(MOONRAKER_URL)로 보낸다. */
+  printerId?: string;
   /** 파이프라인의 현재 진행 단계. */
   stage: 'generate' | 'slice' | 'print' | 'printing' | 'done';
   /** 생성된 SCAD 파일 경로 (생성 단계 완료 후 설정). */
@@ -128,7 +130,10 @@ export class PrintJobProcessor extends WorkerHost {
       this.logger.log(`[${printTaskId}] 출력 시작`);
       await job.updateData({ ...job.data, stage: 'printing' });
       await this.updateProgress(printTaskId, 'printing');
-      await this.printerService.print(gcodePath);
+      const { userId, printerId } = job.data;
+      await (printerId
+        ? this.printerService.printOnPrinter(userId, printerId, gcodePath)
+        : this.printerService.print(gcodePath));
     }
 
     await job.updateData({ ...job.data, stage: 'done' });

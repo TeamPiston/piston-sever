@@ -11,7 +11,7 @@ export class PrinterAdapterFactory {
   create(printer: Printer): PrinterPort {
     switch (printer.type) {
       case 'moonraker':
-        return new MoonrakerAdapter(printer.url);
+        return new MoonrakerAdapter(printer.url, printer.apiKey);
       case 'octoprint':
         return new OctoPrintAdapter(printer.url, printer.apiKey ?? '');
       case 'bambu':

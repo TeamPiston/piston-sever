@@ -89,6 +89,9 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      - name: Relay tests
+        run: node --test relay/
+
       # GitHub Actions 서비스 컨테이너는 실행 인자(server /data)를 줄 수 없어 직접 띄운다.
       - name: Start MinIO
         run: |

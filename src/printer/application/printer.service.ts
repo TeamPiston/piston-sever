@@ -6,7 +6,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import axios from 'axios';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
@@ -93,12 +92,15 @@ export class PrinterService {
     this.logger.log(`[${printer.name}] 출력 시작: ${filename}`);
   }
 
+  async cancelOnPrinter(userId: string, printerId: string): Promise<void> {
+    const printer = await this.findOneOwned(userId, printerId);
+    this.logger.log(`[${printer.name}] 출력 취소 요청`);
+    await this.adapterFactory.create(printer).cancelPrint();
+  }
+
+  /** printerId 없이 들어온 출력은 env의 기본 프린터(MOONRAKER_URL)로 보낸다. */
   async print(gcodePath: string): Promise<void> {
-    const moonrakerUrl = this.configService.get<string>('MOONRAKER_URL', '');
-    if (!moonrakerUrl) {
-      throw new Error('MOONRAKER_URL이 설정되지 않았습니다.');
-    }
-    const adapter = new MoonrakerAdapter(moonrakerUrl);
+    const adapter = this.defaultAdapter();
     const gcode = await fs.readFile(gcodePath);
     const filename = path.basename(gcodePath);
     this.logger.log(`출력 준비: ${filename}`);
@@ -108,11 +110,18 @@ export class PrinterService {
   }
 
   async cancel(): Promise<void> {
+    this.logger.log('출력 취소 요청');
+    await this.defaultAdapter().cancelPrint();
+  }
+
+  private defaultAdapter(): MoonrakerAdapter {
     const moonrakerUrl = this.configService.get<string>('MOONRAKER_URL', '');
     if (!moonrakerUrl) {
       throw new Error('MOONRAKER_URL이 설정되지 않았습니다.');
     }
-    this.logger.log('출력 취소 요청');
-    await axios.post(`${moonrakerUrl}/printer/print/cancel`);
+    return new MoonrakerAdapter(
+      moonrakerUrl,
+      this.configService.get<string>('MOONRAKER_API_KEY'),
+    );
   }
 }
