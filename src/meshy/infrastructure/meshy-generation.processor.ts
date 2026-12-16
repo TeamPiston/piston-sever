@@ -11,7 +11,8 @@ import {
 /**
  * 이미 생성된 Meshy 작업의 완료를 기다려 STL을 업로드하고, 끝나면 사용자 잠금을 푼다.
  */
-@Processor(MESHY_GENERATION_QUEUE)
+// 폴링은 I/O 대기라 여러 사용자의 생성을 동시에 기다린다(기본 1이면 한 명씩 줄을 선다).
+@Processor(MESHY_GENERATION_QUEUE, { concurrency: 10 })
 export class MeshyGenerationProcessor extends WorkerHost {
   private readonly logger = new Logger(MeshyGenerationProcessor.name);
 

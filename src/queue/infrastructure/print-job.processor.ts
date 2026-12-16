@@ -1,7 +1,7 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Job } from 'bullmq';
+import { Job, UnrecoverableError } from 'bullmq';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
@@ -144,10 +144,21 @@ export class PrintJobProcessor extends WorkerHost {
       await this.updateProgress(printTaskId, 'print');
     }
 
-    // print (이전 시도에서 이미 출력 명령을 보냈다면 중복 출력을 피하기 위해 건너뜀)
+    // 생성·슬라이싱 중에 사용자가 취소했으면 프린터로 보내지 않는다.
+    const current = await this.printTasks.findOne({
+      where: { id: printTaskId },
+      select: { id: true, status: true },
+    });
+    if (current?.status !== 'PRINTING') {
+      this.logger.log(`[${printTaskId}] 취소된 작업이라 출력하지 않습니다`);
+      return;
+    }
+
+    // 이전 시도가 출력 명령을 보냈는지 알 수 없다. 중복 출력도, 출력 안 한 채 완료 처리도
+    // 하지 않도록 재시도 없이 실패로 끝낸다.
     if (job.data.stage === 'printing') {
-      this.logger.warn(
-        `[${printTaskId}] 이전 시도에서 이미 출력 명령을 전송했을 수 있어 재출력을 건너뜁니다`,
+      throw new UnrecoverableError(
+        '이전 출력 시도가 중간에 실패해 출력 여부를 확인할 수 없습니다. 프린터를 확인한 뒤 다시 요청하세요.',
       );
     } else {
       this.logger.log(`[${printTaskId}] 출력 시작`);
@@ -163,13 +174,14 @@ export class PrintJobProcessor extends WorkerHost {
     this.logger.log(`[${printTaskId}] 파이프라인 완료`);
   }
 
+  // 취소(CANCELLED)된 행을 완료/실패로 덮어쓰지 않도록 PRINTING인 행만 갱신한다.
   @OnWorkerEvent('completed')
   async onCompleted(job: Job<PrintJobData>): Promise<void> {
-    await this.printTasks.update(job.data.printTaskId, {
-      status: 'COMPLETED',
-      progress: 100,
-      stoppedAt: new Date(),
-    });
+    await this.printTasks.update(
+      { id: job.data.printTaskId, status: 'PRINTING' },
+      { status: 'COMPLETED', progress: 100, stoppedAt: new Date() },
+    );
+    await this.removeWorkFiles(job.data);
   }
 
   @OnWorkerEvent('failed')
@@ -178,11 +190,25 @@ export class PrintJobProcessor extends WorkerHost {
     error: Error,
   ): Promise<void> {
     if (!job) return;
-    await this.printTasks.update(job.data.printTaskId, {
-      status: 'FAILED',
-      failureReason: error.message,
-      stoppedAt: new Date(),
-    });
+    // 재시도가 남아 있으면 아직 진행 중이다(UnrecoverableError는 바로 최종 실패).
+    const final =
+      error instanceof UnrecoverableError ||
+      job.attemptsMade >= (job.opts.attempts ?? 1);
+    if (!final) return;
+    await this.printTasks.update(
+      { id: job.data.printTaskId, status: 'PRINTING' },
+      { status: 'FAILED', failureReason: error.message, stoppedAt: new Date() },
+    );
+    await this.removeWorkFiles(job.data);
+  }
+
+  /** 중간 산출물(SCAD/STL/G-code)을 지운다. STL은 MinIO에 올라가 있다. */
+  private async removeWorkFiles(data: PrintJobData): Promise<void> {
+    await Promise.all(
+      [data.scadPath, data.stlPath, data.gcodePath]
+        .filter((file): file is string => Boolean(file))
+        .map((file) => fs.rm(file, { force: true })),
+    );
   }
 
   private async updateProgress(

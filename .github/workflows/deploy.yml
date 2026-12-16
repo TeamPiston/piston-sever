@@ -25,3 +25,5 @@ jobs:
             git merge --ff-only origin/main
             docker compose up -d --build
             docker image prune -f
+            # 빌드 캐시가 디스크를 채우지 않도록 1주일 넘게 안 쓴 캐시는 지운다.
+            docker builder prune -f --filter until=168h

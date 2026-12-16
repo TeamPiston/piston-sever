@@ -38,6 +38,7 @@ describe('저장소 파일 다운로드 (e2e)', () => {
       .responseType('blob')
       .expect(200);
     expect(res.headers['content-type']).toContain('model/stl');
+    expect(res.headers['cache-control']).toContain('immutable');
     expect(Buffer.from(res.body as Buffer).toString()).toBe('solid e2e');
 
     // Meshy 모델 출력이 쓰는 존재 확인·다운로드
