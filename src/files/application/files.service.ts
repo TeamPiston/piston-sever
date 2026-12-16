@@ -2,8 +2,11 @@ import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as fs from 'fs/promises';
 import type { BucketItem } from 'minio';
-import { Client } from 'minio';
+import { Client, S3Error } from 'minio';
+import type { Readable } from 'stream';
 import { MINIO_CLIENT } from '../infrastructure/minio-client.provider';
+
+const NOT_FOUND_CODES = new Set(['NoSuchKey', 'NotFound']);
 
 /**
  * 파일 출력 경로 및 MinIO 오브젝트 스토리지 업로드 관련 공통 기능을 제공하는 서비스.
@@ -58,6 +61,35 @@ export class FilesService implements OnModuleInit {
       'Content-Type': mimeType,
     });
     return this.buildPublicUrl(bucket, key);
+  }
+
+  /**
+   * 설정된 버킷의 오브젝트를 스트림으로 연다. 다른 버킷이거나 오브젝트가 없으면 null.
+   */
+  async openObject(
+    bucket: string,
+    key: string,
+  ): Promise<{ stream: Readable; contentType: string; size: number } | null> {
+    if (
+      bucket !== this.configService.get<string>('MINIO_BUCKET', 'piston-files')
+    ) {
+      return null;
+    }
+    try {
+      const stat = await this.minioClient.statObject(bucket, key);
+      return {
+        stream: await this.minioClient.getObject(bucket, key),
+        contentType:
+          (stat.metaData['content-type'] as string | undefined) ??
+          'application/octet-stream',
+        size: stat.size,
+      };
+    } catch (error) {
+      if (error instanceof S3Error && NOT_FOUND_CODES.has(error.code ?? '')) {
+        return null;
+      }
+      throw error;
+    }
   }
 
   /**
