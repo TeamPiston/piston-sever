@@ -5,6 +5,12 @@ on:
     branches:
       - main
 
+# 연달아 머지하면 배포 두 개가 같은 컨테이너를 동시에 다시 만들다 충돌해 서버가 내려간다(12/16 장애).
+# 배포는 한 번에 하나씩, 밀린 것은 최신 커밋 하나만 실행한다.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -16,7 +22,8 @@ jobs:
           port: ${{ secrets.DEPLOY_PORT }}
           username: ${{ secrets.DEPLOY_USER }}
           password: ${{ secrets.DEPLOY_PASSWORD }}
-          command_timeout: 40m
+          # 빌드 캐시가 없으면 CuraEngine을 소스부터 빌드해 1시간 가까이 걸린다(2코어 서버).
+          command_timeout: 90m
           script: |
             set -e
             cd ${{ secrets.DEPLOY_PATH }}
