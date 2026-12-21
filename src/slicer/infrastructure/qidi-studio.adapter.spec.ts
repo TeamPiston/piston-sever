@@ -113,6 +113,21 @@ describe('QidiStudioAdapter', () => {
     );
   });
 
+  it('서포트를 켜면 공정 설정에 tree 서포트를 넣는다', async () => {
+    const seen = fakeCli((outDir) =>
+      fs.writeFile(path.join(outDir, 'plate_1.gcode'), 'G28'),
+    );
+
+    await adapter.slice('/in/model.stl', path.join(dir, '5.gcode'), {
+      support: true,
+    });
+
+    expect(seen.process).toMatchObject({
+      enable_support: '1',
+      support_type: 'tree(auto)',
+    });
+  });
+
   it('모르는 판 이름은 자르기 전에 거부한다(CLI가 Cool Plate로 바꾸는 것 방지)', async () => {
     env.QIDI_BED_TYPE = 'Smooth PEI Plate';
 

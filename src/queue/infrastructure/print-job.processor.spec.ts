@@ -10,7 +10,11 @@ import { PrintJobData, PrintJobProcessor } from './print-job.processor';
 describe('PrintJobProcessor 출력 단계', () => {
   let printTasks: { findOne: jest.Mock; update: jest.Mock };
   let printerService: { print: jest.Mock; getColorSlots: jest.Mock };
-  let slicerService: { slice: jest.Mock; sliceColor: jest.Mock };
+  let slicerService: {
+    slice: jest.Mock;
+    sliceColor: jest.Mock;
+    estimatedSeconds: jest.Mock;
+  };
   let filesService: { downloadBuffer: jest.Mock };
   let processor: PrintJobProcessor;
 
@@ -47,6 +51,7 @@ describe('PrintJobProcessor 출력 단계', () => {
     slicerService = {
       slice: jest.fn(),
       sliceColor: jest.fn(() => Promise.resolve('/out/1.gcode')),
+      estimatedSeconds: jest.fn(() => Promise.resolve(3600)),
     };
     filesService = {
       downloadBuffer: jest.fn(() => Promise.resolve(Buffer.from('glb'))),
@@ -118,7 +123,11 @@ describe('PrintJobProcessor 출력 단계', () => {
       slots,
       '1',
       80,
+      undefined,
     );
+    expect(printTasks.update).toHaveBeenCalledWith(1, {
+      estimatedSeconds: 3600,
+    });
     expect(slicerService.slice).not.toHaveBeenCalled();
   });
 

@@ -34,6 +34,9 @@ export class PrintTasksController {
         printerId: dto.printerId,
         meshyTaskId: dto.meshyTaskId,
         colorMode: dto.colorMode,
+        slot: dto.slot,
+        sizeMm: dto.sizeMm,
+        support: dto.support,
       },
     );
     return printTask;
@@ -60,6 +63,19 @@ export class PrintTasksController {
   ): Promise<void> {
     // Nest는 null 반환을 빈 본문으로 보내므로, 계약(PrintTask | null)대로 JSON으로 직접 응답한다.
     res.json(await this.queueService.getCurrentPrintTask(user.userId));
+  }
+
+  /** 끝난(완료·실패·취소) 출력을 처음과 같은 옵션으로 다시 출력한다. */
+  @Post(':id/retry')
+  async retry(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    const { printTask } = await this.queueService.retryPrintTask(
+      user.userId,
+      id,
+    );
+    return printTask;
   }
 
   @Delete(':id')

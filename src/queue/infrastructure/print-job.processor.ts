@@ -18,7 +18,7 @@ import { PrintTask } from '../entities/print-task.entity';
  */
 export const PRINT_PIPELINE_QUEUE = 'print-pipeline';
 
-/** shortcut: Meshy 모델은 가장 긴 변을 80mm로 고정 출력한다. 사용자가 크기를 고르게 되면 요청값으로 받는다. */
+/** Meshy 모델 기본 크기(가장 긴 변, mm). 요청에 sizeMm가 있으면 그 값을 쓴다. */
 const MODEL_SIZE_MM = 80;
 
 /**
@@ -37,6 +37,12 @@ export interface PrintJobData {
   sourceKey?: string;
   /** 컬러 출력할 MinIO의 GLB key(텍스처 있는 Meshy 결과). 있으면 Box 색에 맞춰 여러 색으로 슬라이싱한다. */
   colorSourceKey?: string;
+  /** 단색 출력에 쓸 Box 칸(0부터). 없으면 1번 칸. */
+  slot?: number;
+  /** Meshy 모델의 가장 긴 변(mm). 없으면 MODEL_SIZE_MM. */
+  sizeMm?: number;
+  /** 자동 서포트 */
+  support?: boolean;
   /** 파이프라인의 현재 진행 단계. */
   stage: 'generate' | 'slice' | 'print' | 'printing' | 'done';
   /** 생성된 SCAD 파일 경로 (생성 단계 완료 후 설정). */
@@ -103,7 +109,10 @@ export class PrintJobProcessor extends WorkerHost {
         const source = await this.filesService.downloadBuffer(
           job.data.sourceKey,
         );
-        await fs.writeFile(stlPath, normalizeStl(source, MODEL_SIZE_MM));
+        await fs.writeFile(
+          stlPath,
+          normalizeStl(source, job.data.sizeMm ?? MODEL_SIZE_MM),
+        );
       } else {
         this.logger.log(`[${printTaskId}] SCAD 생성 시작`);
         try {
@@ -153,9 +162,21 @@ export class PrintJobProcessor extends WorkerHost {
       this.logger.log(`[${printTaskId}] 슬라이싱 시작`);
       gcodePath = job.data.colorSourceKey
         ? await this.sliceInColor(job.data, job.data.colorSourceKey)
-        : await this.slicerService.slice(stlPath, String(printTaskId));
+        : await this.slicerService.slice(stlPath, String(printTaskId), {
+            support: job.data.support,
+            slot: job.data.slot,
+          });
       await job.updateData({ ...job.data, stage: 'print', gcodePath });
       await this.updateProgress(printTaskId, 'print');
+      // 남은 시간을 슬라이서 예상 시간 기준으로 계산하려고 저장한다.
+      const estimated = await this.slicerService
+        .estimatedSeconds(gcodePath)
+        .catch(() => null);
+      if (estimated) {
+        await this.printTasks.update(printTaskId, {
+          estimatedSeconds: estimated,
+        });
+      }
     }
 
     // 생성·슬라이싱 중에 사용자가 취소했으면 프린터로 보내지 않는다.
@@ -210,7 +231,8 @@ export class PrintJobProcessor extends WorkerHost {
       glb,
       slots,
       String(data.printTaskId),
-      MODEL_SIZE_MM,
+      data.sizeMm ?? MODEL_SIZE_MM,
+      data.support,
     );
   }
 

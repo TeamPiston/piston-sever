@@ -37,7 +37,11 @@ export class QidiStudioAdapter {
 
   constructor(private readonly configService: ConfigService) {}
 
-  async slice(stlPath: string, gcodePath: string): Promise<void> {
+  async slice(
+    stlPath: string,
+    gcodePath: string,
+    { support = false }: { support?: boolean } = {},
+  ): Promise<void> {
     const bin = this.configService.get<string>(
       'QIDI_STUDIO_BIN',
       '/opt/qidi-studio/AppRun',
@@ -77,6 +81,9 @@ export class QidiStudioAdapter {
           inherits: processName,
           compatible_printers,
           curr_bed_type: bedType,
+          ...(support
+            ? { enable_support: '1', support_type: 'tree(auto)' }
+            : {}),
         }),
       );
       const args = [

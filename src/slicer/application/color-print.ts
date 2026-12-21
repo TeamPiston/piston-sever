@@ -284,6 +284,7 @@ export function paintCode(filament: number): string {
 export function projectSettingsFor(
   template: Record<string, unknown>,
   boxColors: string[],
+  support = false,
 ): Record<string, unknown> {
   const filamentCount = (template.filament_colour as unknown[]).length;
   const settings: Record<string, unknown> = { ...template };
@@ -309,6 +310,10 @@ export function projectSettingsFor(
   // 색 조합마다 GUI가 계산하는 퍼지 양 대신, 템플릿에서 가장 큰 값을 모든 교체에 써서 색이 섞이지 않게 한다.
   const matrix = (template.flush_volumes_matrix as string[]).map(Number);
   const maxFlush = String(Math.max(...matrix));
+  if (support) {
+    settings.enable_support = '1';
+    settings.support_type = 'tree(auto)';
+  }
   settings.flush_volumes_matrix = matrix.map((_, i) =>
     Math.floor(i / filamentCount) === i % filamentCount ? '0' : maxFlush,
   );
@@ -386,4 +391,31 @@ function mostUsed(labels: Uint8Array, colorCount: number): number {
 export function hexToRgb(hex: string): [number, number, number] {
   const value = Number.parseInt(hex.replace('#', '').slice(0, 6), 16);
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+/**
+ * 단색 G-code가 쓸 Box 칸을 바꾼다. 단색은 한 칸만 쓰므로 시작 칸(BOX_PRINT_START)과 첫 도구(T0)만 바꾸면 된다.
+ */
+export function useBoxSlot(gcode: string, slot: number): string {
+  if (slot === 0) return gcode;
+  const start = /^BOX_PRINT_START EXTRUDER=0\b/m;
+  const tool = /^T0$/m;
+  if (!start.test(gcode) || !tool.test(gcode)) {
+    throw new Error('G-code에서 Box 칸 지정 명령을 찾지 못했습니다.');
+  }
+  return gcode
+    .replace(start, `BOX_PRINT_START EXTRUDER=${slot}`)
+    .replace(tool, `T${slot}`);
+}
+
+/** G-code 머리말의 "total estimated time: 1h 2m 3s"를 초로 바꾼다. 없으면 null. */
+export function estimatedSeconds(gcodeHead: string): number | null {
+  const match = /total estimated time:\s*((?:\d+[dhms]\s*)+)/.exec(gcodeHead);
+  if (!match) return null;
+  const unit = { d: 86400, h: 3600, m: 60, s: 1 } as const;
+  let total = 0;
+  for (const [, value, key] of match[1].matchAll(/(\d+)([dhms])/g)) {
+    total += Number(value) * unit[key as keyof typeof unit];
+  }
+  return total;
 }
