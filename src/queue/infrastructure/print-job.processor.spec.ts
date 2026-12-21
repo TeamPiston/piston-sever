@@ -9,7 +9,7 @@ import { PrintJobData, PrintJobProcessor } from './print-job.processor';
 
 describe('PrintJobProcessor 출력 단계', () => {
   let printTasks: { findOne: jest.Mock; update: jest.Mock };
-  let printerService: { print: jest.Mock; getBoxSlots: jest.Mock };
+  let printerService: { print: jest.Mock; getColorSlots: jest.Mock };
   let slicerService: { slice: jest.Mock; sliceColor: jest.Mock };
   let filesService: { downloadBuffer: jest.Mock };
   let processor: PrintJobProcessor;
@@ -42,7 +42,7 @@ describe('PrintJobProcessor 출력 단계', () => {
     };
     printerService = {
       print: jest.fn(() => Promise.resolve()),
-      getBoxSlots: jest.fn(),
+      getColorSlots: jest.fn(),
     };
     slicerService = {
       slice: jest.fn(),
@@ -102,23 +102,20 @@ describe('PrintJobProcessor 출력 단계', () => {
     return job;
   };
 
-  it('컬러 출력은 Box에 꽂힌 PLA 칸만 써서 GLB로 자른다', async () => {
-    printerService.getBoxSlots.mockResolvedValue([
+  it('컬러 출력은 컬러용 Box 칸으로 GLB를 자른다', async () => {
+    const slots = [
       { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
       { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9' },
-      { slot: 2, inserted: false, material: 'PLA', color: '#000000' },
-      { slot: 3, inserted: true, material: 'PETG', color: '#FAFAFA' },
-    ]);
+    ];
+    printerService.getColorSlots.mockResolvedValue(slots);
 
     await processor.process(colorJob());
 
+    expect(printerService.getColorSlots).toHaveBeenCalledWith('7', undefined);
     expect(filesService.downloadBuffer).toHaveBeenCalledWith('meshy/7/abc.glb');
     expect(slicerService.sliceColor).toHaveBeenCalledWith(
       Buffer.from('glb'),
-      [
-        { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
-        { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9' },
-      ],
+      slots,
       '1',
       80,
     );
@@ -126,7 +123,7 @@ describe('PrintJobProcessor 출력 단계', () => {
   });
 
   it('Box에 PLA가 2개 미만이면 재시도 없이 실패시킨다', async () => {
-    printerService.getBoxSlots.mockResolvedValue([
+    printerService.getColorSlots.mockResolvedValue([
       { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
     ]);
 

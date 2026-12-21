@@ -145,6 +145,13 @@ export class PrinterService {
     return (await adapter.getBoxSlots?.()) ?? [];
   }
 
+  /** 컬러 출력에 쓸 칸: 필라멘트가 꽂힌 PLA만(PETG 등과 섞지 않는다). */
+  async getColorSlots(userId: string, printerId?: string): Promise<BoxSlot[]> {
+    return (await this.getBoxSlots(userId, printerId)).filter(
+      ({ inserted, material }) => inserted && material === 'PLA',
+    );
+  }
+
   /** 기본 프린터 웹캠 사진 한 장. 프론트가 1~2초마다 다시 불러 실시간처럼 보여 준다. */
   async webcamSnapshot(): Promise<Buffer> {
     const url = this.configService.get<string>('WEBCAM_SNAPSHOT_URL', '');

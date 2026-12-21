@@ -8,12 +8,15 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { QueueService } from './application/queue.service';
+import { ColorPreviewQueryDto } from './dto/color-preview-query.dto';
 import { CreatePrintTaskDto } from './dto/create-print-task.dto';
+import { Throttle } from '@nestjs/throttler';
 
 @Controller('api/prints')
 export class PrintTasksController {
@@ -34,6 +37,20 @@ export class PrintTasksController {
       },
     );
     return printTask;
+  }
+
+  /** 컬러 출력 미리보기. GLB를 내려받아 칠하므로 따로 더 낮게 제한한다. */
+  @Get('color-preview')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  colorPreview(
+    @CurrentUser() user: { userId: string },
+    @Query() query: ColorPreviewQueryDto,
+  ) {
+    return this.queueService.colorPreview(
+      user.userId,
+      query.meshyTaskId,
+      query.printerId,
+    );
   }
 
   @Get('current')

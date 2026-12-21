@@ -11,6 +11,7 @@ import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
 import { FilesService } from '../../files/application/files.service';
 import { PrinterService } from '../../printer/application/printer.service';
+import { SlicerService } from '../../slicer/application/slicer.service';
 import type { PrinterJob } from '../../printer/domain/ports/printer.port';
 import { PrintTask } from '../entities/print-task.entity';
 import {
@@ -32,6 +33,7 @@ export class QueueService {
     private readonly printTasks: Repository<PrintTask>,
     private readonly printerService: PrinterService,
     private readonly filesService: FilesService,
+    private readonly slicerService: SlicerService,
   ) {}
 
   /**
@@ -120,6 +122,35 @@ export class QueueService {
       status,
       stage: (job.data as PrintJobData).stage ?? 'generate',
       failedReason: job.failedReason ?? null,
+    };
+  }
+
+  /**
+   * 컬러로 출력하면 어떤 색이 될지 미리 계산한다. 출력과 같은 Box 칸·같은 칠하기를 쓴다.
+   * labels는 GLB 삼각형 순서대로 palette 인덱스(1바이트씩, base64).
+   */
+  async colorPreview(
+    userId: string,
+    meshyTaskId: string,
+    printerId?: string,
+  ): Promise<{ palette: { slot: number; color: string }[]; labels: string }> {
+    const key = `meshy/${userId}/${meshyTaskId}.glb`;
+    if (!(await this.filesService.exists(key))) {
+      throw new NotFoundException('색 정보가 있는 모델을 찾을 수 없습니다.');
+    }
+    const slots = await this.printerService.getColorSlots(userId, printerId);
+    if (slots.length < 2) {
+      throw new BadRequestException(
+        '컬러로 출력하려면 프린터 Box에 PLA 필라멘트가 2개 이상 꽂혀 있어야 합니다.',
+      );
+    }
+    const labels = this.slicerService.paintForPreview(
+      await this.filesService.downloadBuffer(key),
+      slots,
+    );
+    return {
+      palette: slots.map(({ slot, color }) => ({ slot, color })),
+      labels: Buffer.from(labels).toString('base64'),
     };
   }
 
