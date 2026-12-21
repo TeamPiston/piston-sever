@@ -4,7 +4,7 @@ import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
 import type { PrintTask } from '../entities/print-task.entity';
-import { QueueService } from './queue.service';
+import { printTaskPatch, QueueService } from './queue.service';
 
 describe('QueueService 출력 대상 프린터', () => {
   const userId = '7';
@@ -19,6 +19,7 @@ describe('QueueService 출력 대상 프린터', () => {
     findOneOwned: jest.Mock;
     cancel: jest.Mock;
     cancelOnPrinter: jest.Mock;
+    getJob: jest.Mock;
   };
   let filesService: { exists: jest.Mock };
   let service: QueueService;
@@ -39,6 +40,7 @@ describe('QueueService 출력 대상 프린터', () => {
       ),
       cancel: jest.fn(),
       cancelOnPrinter: jest.fn(),
+      getJob: jest.fn(),
     };
     filesService = { exists: jest.fn(() => Promise.resolve(true)) };
     service = new QueueService(
@@ -130,4 +132,125 @@ describe('QueueService 출력 대상 프린터', () => {
       );
     },
   );
+
+  it('프린터로 보낸 작업은 프린터 진행 상황으로 진행률과 남은 시간을 갱신한다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      userId,
+      status: 'PRINTING',
+      jobId: 'j',
+      progress: 70,
+    });
+    queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '1.gcode',
+      progress: 0.25,
+      printDurationSec: 600,
+      message: '',
+    });
+
+    const task = await service.getCurrentPrintTask(userId);
+
+    expect(task).toMatchObject({ progress: 25, remainingMinutes: 30 });
+    expect(printTasks.update).toHaveBeenCalledWith(
+      { id: 1, status: 'PRINTING' },
+      expect.objectContaining({ progress: 25 }),
+    );
+  });
+
+  it('프린터에 닿지 않으면 저장된 값을 그대로 돌려준다', async () => {
+    const row = { id: 1, userId, status: 'PRINTING', jobId: 'j' };
+    printTasks.findOne.mockResolvedValue(row);
+    queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
+    printerService.getJob.mockRejectedValue(new Error('timeout'));
+
+    await expect(service.getCurrentPrintTask(userId)).resolves.toBe(row);
+    expect(printTasks.update).not.toHaveBeenCalled();
+  });
+
+  it('프린터가 다른 파일을 출력 중이면 취소해도 프린터는 멈추지 않는다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      status: 'PRINTING',
+      jobId: 'j',
+    });
+    queue.getJob.mockResolvedValue({
+      getState: () => Promise.resolve('completed'),
+      data: { stage: 'done' },
+    });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '2.gcode',
+      progress: 0.1,
+      printDurationSec: 10,
+      message: '',
+    });
+
+    await service.cancelPrintTask(userId, 1);
+
+    expect(printerService.cancel).not.toHaveBeenCalled();
+  });
+
+  it('프린터가 이 작업을 출력 중이면 취소 시 프린터를 멈춘다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      status: 'PRINTING',
+      jobId: 'j',
+    });
+    queue.getJob.mockResolvedValue({
+      getState: () => Promise.resolve('completed'),
+      data: { stage: 'done' },
+    });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '1.gcode',
+      progress: 0.1,
+      printDurationSec: 10,
+      message: '',
+    });
+
+    await service.cancelPrintTask(userId, 1);
+
+    expect(printerService.cancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('printTaskPatch', () => {
+  const job = (state: string, filename = '1.gcode') => ({
+    state,
+    filename,
+    progress: 0.5,
+    printDurationSec: 60,
+    message: 'Heater extruder not heating',
+  });
+
+  it.each([
+    ['complete', 'COMPLETED'],
+    ['cancelled', 'CANCELLED'],
+    ['error', 'FAILED'],
+  ])('프린터 %s → %s', (state, status) => {
+    expect(printTaskPatch(job(state), '1.gcode')).toMatchObject({ status });
+  });
+
+  it('오류면 프린터 메시지를 실패 이유로 남긴다', () => {
+    expect(printTaskPatch(job('error'), '1.gcode')).toMatchObject({
+      failureReason: 'Heater extruder not heating',
+    });
+  });
+
+  it('프린터가 다른 파일로 넘어갔으면 완료, 파일명이 비어 있으면 그대로 둔다', () => {
+    expect(printTaskPatch(job('printing', '2.gcode'), '1.gcode')).toMatchObject(
+      {
+        status: 'COMPLETED',
+      },
+    );
+    expect(printTaskPatch(job('standby', ''), '1.gcode')).toBeNull();
+  });
+
+  it('진행 상황을 알 수 없는 프린터는 완료로 본다', () => {
+    expect(printTaskPatch(null, '1.gcode')).toMatchObject({
+      status: 'COMPLETED',
+    });
+  });
 });

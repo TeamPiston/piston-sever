@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
 import { FilesService } from '../../files/application/files.service';
 import { PrinterService } from '../../printer/application/printer.service';
+import type { PrinterJob } from '../../printer/domain/ports/printer.port';
 import { PrintTask } from '../entities/print-task.entity';
 import {
   PRINT_PIPELINE_QUEUE,
@@ -95,10 +96,41 @@ export class QueueService {
   }
 
   async getCurrentPrintTask(userId: string): Promise<PrintTask | null> {
-    return this.printTasks.findOne({
+    const printTask = await this.printTasks.findOne({
       where: { userId, status: 'PRINTING' },
       order: { createdAt: 'DESC' },
     });
+    return printTask && this.syncWithPrinter(printTask);
+  }
+
+  /**
+   * 프린터로 보낸 작업은 프린터 상태로 진행률·남은 시간·완료 여부를 갱신한다.
+   * 프린터에 닿지 않으면 마지막으로 저장된 값을 그대로 돌려준다.
+   */
+  private async syncWithPrinter(printTask: PrintTask): Promise<PrintTask> {
+    const job = printTask.jobId
+      ? await this.queue.getJob(printTask.jobId)
+      : null;
+    const data = job?.data as PrintJobData | undefined;
+    if (data?.stage !== 'done') return printTask;
+
+    let printerJob: PrinterJob | null;
+    try {
+      printerJob = await this.printerService.getJob(
+        printTask.userId,
+        data.printerId,
+      );
+    } catch (error) {
+      this.logger.warn(`프린터 상태 조회 실패: ${(error as Error).message}`);
+      return printTask;
+    }
+    const patch = printTaskPatch(printerJob, `${printTask.id}.gcode`);
+    if (!patch) return printTask;
+    await this.printTasks.update(
+      { id: printTask.id, status: 'PRINTING' },
+      patch,
+    );
+    return { ...printTask, ...patch };
   }
 
   async cancelPrintTask(userId: string, printTaskId: number): Promise<void> {
@@ -121,7 +153,9 @@ export class QueueService {
       const state = await job.getState();
       if (state === 'waiting' || state === 'delayed') {
         await job.remove();
-      } else if ((job.data as PrintJobData).stage === 'printing') {
+      } else if (
+        await this.isOnPrinter(userId, printTaskId, job.data as PrintJobData)
+      ) {
         const { printerId } = job.data as PrintJobData;
         try {
           await (printerId
@@ -139,5 +173,79 @@ export class QueueService {
       status: 'CANCELLED',
       stoppedAt: new Date(),
     });
+  }
+
+  /** 프린터로 보내는 중이거나, 프린터가 지금 이 작업 파일을 출력 중이면 true. */
+  private async isOnPrinter(
+    userId: string,
+    printTaskId: number,
+    data: PrintJobData,
+  ): Promise<boolean> {
+    if (data.stage === 'printing') return true;
+    if (data.stage !== 'done') return false;
+    try {
+      const printerJob = await this.printerService.getJob(
+        userId,
+        data.printerId,
+      );
+      // 다른 사람의 다음 출력을 멈추지 않도록 파일명으로 확인한다.
+      return (
+        !printerJob ||
+        (printerJob.filename === `${printTaskId}.gcode` &&
+          ['printing', 'paused'].includes(printerJob.state))
+      );
+    } catch {
+      return false;
+    }
+  }
+}
+
+const FINISHED = (): Partial<PrintTask> => ({
+  status: 'COMPLETED',
+  progress: 100,
+  remainingMinutes: 0,
+  stoppedAt: new Date(),
+});
+
+/**
+ * 프린터 상태를 PrintTask 변경으로 바꾼다. 바꿀 게 없으면 null.
+ * - 진행 상황을 알 수 없는 프린터(null)는 보낸 시점에 완료로 본다.
+ * - 프린터가 다른 파일을 출력하고 있으면 이 작업은 이미 끝난 것이다.
+ */
+export function printTaskPatch(
+  printerJob: PrinterJob | null,
+  filename: string,
+): Partial<PrintTask> | null {
+  if (!printerJob) return FINISHED();
+  if (printerJob.filename !== filename) {
+    return printerJob.filename ? FINISHED() : null;
+  }
+  switch (printerJob.state) {
+    case 'printing':
+    case 'paused': {
+      const { progress, printDurationSec } = printerJob;
+      const remainingSec =
+        progress > 0 ? (printDurationSec * (1 - progress)) / progress : 0;
+      return {
+        progress: Math.round(progress * 100),
+        remainingMinutes: Math.round(remainingSec / 60),
+        estimatedEndTime:
+          progress > 0
+            ? new Date(Date.now() + remainingSec * 1000).toISOString()
+            : '',
+      };
+    }
+    case 'complete':
+      return FINISHED();
+    case 'cancelled':
+      return { status: 'CANCELLED', stoppedAt: new Date() };
+    case 'error':
+      return {
+        status: 'FAILED',
+        failureReason: printerJob.message || '프린터 오류로 출력이 멈췄습니다.',
+        stoppedAt: new Date(),
+      };
+    default:
+      return null;
   }
 }

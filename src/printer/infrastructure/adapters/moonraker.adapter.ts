@@ -1,6 +1,6 @@
 import axios from 'axios';
 import FormData from 'form-data';
-import { PrinterPort } from '../../domain/ports/printer.port';
+import { PrinterJob, PrinterPort } from '../../domain/ports/printer.port';
 
 export class MoonrakerAdapter implements PrinterPort {
   private readonly headers: Record<string, string>;
@@ -33,6 +33,34 @@ export class MoonrakerAdapter implements PrinterPort {
     await axios.post(`${this.url}/printer/print/cancel`, undefined, {
       headers: this.headers,
     });
+  }
+
+  async getJob(): Promise<PrinterJob> {
+    const response = await axios.get<{
+      result: {
+        status: {
+          print_stats: {
+            state: string;
+            filename: string;
+            print_duration: number;
+            message: string;
+          };
+          virtual_sdcard: { progress: number };
+        };
+      };
+    }>(`${this.url}/printer/objects/query?print_stats&virtual_sdcard`, {
+      headers: this.headers,
+      timeout: 5000,
+    });
+    const { print_stats: stats, virtual_sdcard: sdcard } =
+      response.data.result.status;
+    return {
+      state: stats.state,
+      filename: stats.filename,
+      progress: sdcard.progress,
+      printDurationSec: stats.print_duration,
+      message: stats.message,
+    };
   }
 
   async getStatus(): Promise<string> {
