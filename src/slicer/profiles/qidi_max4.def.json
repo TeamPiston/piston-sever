@@ -13,11 +13,19 @@
   },
   "overrides": {
     "machine_name": { "default_value": "Qidi Max 4" },
-    "machine_width": { "default_value": 325 },
-    "machine_depth": { "default_value": 325 },
-    "machine_height": { "default_value": 315 },
+    "machine_width": { "default_value": 390 },
+    "machine_depth": { "default_value": 390 },
+    "machine_height": { "default_value": 340 },
     "machine_heated_bed": { "default_value": true },
     "machine_nozzle_size": { "default_value": 0.4 },
+    "machine_start_gcode": {
+      "default_value": "PRINT_START BED=65 HOTEND=225 CHAMBER=0\nM190 S65\nM109 S225"
+    },
+    "machine_end_gcode": { "default_value": "PRINT_END" },
+    "material_bed_temp_prepend": { "default_value": false },
+    "material_print_temp_prepend": { "default_value": false },
+    "roofing_layer_count": { "default_value": 0 },
+    "flooring_layer_count": { "default_value": 0 },
     "layer_height": { "default_value": 0.2 },
     "layer_height_0": { "default_value": 0.2 },
     "infill_sparse_density": { "default_value": 20 },
