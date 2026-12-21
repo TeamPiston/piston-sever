@@ -63,6 +63,24 @@ export class MoonrakerAdapter implements PrinterPort {
     };
   }
 
+  async getJobResult(filename: string, since: Date): Promise<string | null> {
+    const response = await axios.get<{
+      result: { jobs: { filename: string; status: string }[] };
+    }>(`${this.url}/server/history/list`, {
+      params: {
+        limit: 50,
+        order: 'desc',
+        since: Math.floor(since.getTime() / 1000),
+      },
+      headers: this.headers,
+      timeout: 5000,
+    });
+    return (
+      response.data.result.jobs.find((job) => job.filename === filename)
+        ?.status ?? null
+    );
+  }
+
   async getStatus(): Promise<string> {
     try {
       const response = await axios.get<{ result?: { state?: string } }>(

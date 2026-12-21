@@ -4,7 +4,7 @@ import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
 import type { PrintTask } from '../entities/print-task.entity';
-import { printTaskPatch, QueueService } from './queue.service';
+import { historyPatch, printTaskPatch, QueueService } from './queue.service';
 
 describe('QueueService 출력 대상 프린터', () => {
   const userId = '7';
@@ -20,6 +20,7 @@ describe('QueueService 출력 대상 프린터', () => {
     cancel: jest.Mock;
     cancelOnPrinter: jest.Mock;
     getJob: jest.Mock;
+    getJobResult: jest.Mock;
   };
   let filesService: { exists: jest.Mock };
   let service: QueueService;
@@ -41,6 +42,7 @@ describe('QueueService 출력 대상 프린터', () => {
       cancel: jest.fn(),
       cancelOnPrinter: jest.fn(),
       getJob: jest.fn(),
+      getJobResult: jest.fn(),
     };
     filesService = { exists: jest.fn(() => Promise.resolve(true)) };
     service = new QueueService(
@@ -214,6 +216,36 @@ describe('QueueService 출력 대상 프린터', () => {
 
     expect(printerService.cancel).toHaveBeenCalledTimes(1);
   });
+  it('출력이 끝나 프린터가 파일을 비웠으면 프린터 기록으로 완료 처리한다', async () => {
+    const createdAt = new Date('2026-12-21T06:14:00Z');
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      userId,
+      status: 'PRINTING',
+      jobId: 'j',
+      progress: 91,
+      createdAt,
+    });
+    queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
+    printerService.getJob.mockResolvedValue({
+      state: 'standby',
+      filename: '',
+      progress: 0,
+      printDurationSec: 0,
+      message: '',
+    });
+    printerService.getJobResult.mockResolvedValue('completed');
+
+    const task = await service.getCurrentPrintTask(userId);
+
+    expect(printerService.getJobResult).toHaveBeenCalledWith(
+      userId,
+      undefined,
+      '1.gcode',
+      createdAt,
+    );
+    expect(task).toMatchObject({ status: 'COMPLETED', progress: 100 });
+  });
 });
 
 describe('printTaskPatch', () => {
@@ -239,12 +271,8 @@ describe('printTaskPatch', () => {
     });
   });
 
-  it('프린터가 다른 파일로 넘어갔으면 완료, 파일명이 비어 있으면 그대로 둔다', () => {
-    expect(printTaskPatch(job('printing', '2.gcode'), '1.gcode')).toMatchObject(
-      {
-        status: 'COMPLETED',
-      },
-    );
+  it('프린터가 다른 파일로 넘어갔으면 여기서는 판단하지 않는다(기록으로 판단)', () => {
+    expect(printTaskPatch(job('printing', '2.gcode'), '1.gcode')).toBeNull();
     expect(printTaskPatch(job('standby', ''), '1.gcode')).toBeNull();
   });
 
@@ -252,5 +280,21 @@ describe('printTaskPatch', () => {
     expect(printTaskPatch(null, '1.gcode')).toMatchObject({
       status: 'COMPLETED',
     });
+  });
+});
+
+describe('historyPatch', () => {
+  it.each([
+    ['completed', 'COMPLETED'],
+    ['cancelled', 'CANCELLED'],
+    ['error', 'FAILED'],
+    ['klippy_shutdown', 'FAILED'],
+  ])('기록 %s → %s', (result, status) => {
+    expect(historyPatch(result)).toMatchObject({ status });
+  });
+
+  it('진행 중이거나 기록이 없으면 바꾸지 않는다', () => {
+    expect(historyPatch('in_progress')).toBeNull();
+    expect(historyPatch(null)).toBeNull();
   });
 });
