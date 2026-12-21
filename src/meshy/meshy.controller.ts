@@ -15,6 +15,7 @@ import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import {
   MeshyGenerationTaskResponse,
+  MeshyModelResponse,
   MeshyService,
 } from './application/meshy.service';
 import { TextTo3dDto } from './dto/text-to-3d.dto';
@@ -63,6 +64,13 @@ export class MeshyController {
       image.buffer,
       image.mimetype,
     );
+  }
+
+  @Get('tasks')
+  listTasks(
+    @CurrentUser() user: { userId: string },
+  ): Promise<MeshyModelResponse[]> {
+    return this.meshyService.listTasks(user.userId);
   }
 
   @Get('tasks/:taskId')

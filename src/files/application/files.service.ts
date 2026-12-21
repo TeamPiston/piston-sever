@@ -149,16 +149,32 @@ export class FilesService implements OnModuleInit {
    * prefix로 시작하는 모든 오브젝트를 MinIO에서 삭제한다.
    */
   async removeByPrefix(prefix: string): Promise<void> {
+    const objects = await this.listByPrefix(prefix);
+    await this.removeObjects(objects.map(({ key }) => key));
+  }
+
+  /**
+   * prefix로 시작하는 오브젝트의 키, 공개 URL, 수정 시각을 돌려준다.
+   */
+  async listByPrefix(
+    prefix: string,
+  ): Promise<{ key: string; url: string; lastModified: Date }[]> {
     const bucket = this.configService.get<string>(
       'MINIO_BUCKET',
       'piston-files',
     );
-    const keys: string[] = [];
+    const objects: { key: string; url: string; lastModified: Date }[] = [];
     const stream = this.minioClient.listObjectsV2(bucket, prefix, true);
     for await (const item of stream as AsyncIterable<BucketItem>) {
-      if (item.name) keys.push(item.name);
+      if (item.name) {
+        objects.push({
+          key: item.name,
+          url: this.buildPublicUrl(bucket, item.name),
+          lastModified: item.lastModified ?? new Date(0),
+        });
+      }
     }
-    await this.removeObjects(keys);
+    return objects;
   }
 
   private buildPublicUrl(bucket: string, key: string): string {

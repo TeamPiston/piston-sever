@@ -43,6 +43,13 @@ export interface MeshyGenerationTaskResponse {
   failureReason?: string;
 }
 
+export interface MeshyModelResponse {
+  taskId: string;
+  status: 'SUCCEEDED';
+  modelUrl: string;
+  createdAt: string;
+}
+
 function activeKey(userId: string): string {
   return `meshy-active:${userId}`;
 }
@@ -113,6 +120,23 @@ export class MeshyService {
       return { taskId, status: 'FAILED', failureReason: job.failedReason };
     }
     return { taskId, status: 'PENDING' };
+  }
+
+  /**
+   * 본인이 만든 Meshy 모델을 오래된 것부터 돌려준다. 새로고침해도 생성 페이지 버전 목록을 되살리는 데 쓴다.
+   */
+  async listTasks(userId: string): Promise<MeshyModelResponse[]> {
+    const prefix = `meshy/${userId}/`;
+    const objects = await this.filesService.listByPrefix(prefix);
+    return objects
+      .filter(({ key }) => key.endsWith('.stl'))
+      .sort((a, b) => a.lastModified.getTime() - b.lastModified.getTime())
+      .map(({ key, url, lastModified }) => ({
+        taskId: key.slice(prefix.length, -'.stl'.length),
+        status: 'SUCCEEDED',
+        modelUrl: url,
+        createdAt: lastModified.toISOString(),
+      }));
   }
 
   /**
