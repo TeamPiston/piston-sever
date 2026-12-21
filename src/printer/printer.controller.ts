@@ -7,11 +7,13 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   StreamableFile,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PrinterService } from './application/printer.service';
+import type { BoxSlot } from './domain/ports/printer.port';
 import { CreatePrinterDto } from './dto/create-printer.dto';
 import { PrinterResponse, toPrinterResponse } from './dto/printer-response.dto';
 import { UpdatePrinterDto } from './dto/update-printer.dto';
@@ -45,6 +47,15 @@ export class PrinterController {
   @Header('Cache-Control', 'no-store')
   async webcamSnapshot(): Promise<StreamableFile> {
     return new StreamableFile(await this.printerService.webcamSnapshot());
+  }
+
+  /** 컬러 출력 전에 프린터 Box에 어떤 색이 꽂혀 있는지 보여준다. printerId가 없으면 기본 프린터. */
+  @Get('box')
+  getBoxSlots(
+    @CurrentUser() user: { userId: string },
+    @Query('printerId') printerId?: string,
+  ): Promise<BoxSlot[]> {
+    return this.printerService.getBoxSlots(user.userId, printerId);
   }
 
   @Get(':id')

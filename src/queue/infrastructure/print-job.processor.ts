@@ -34,6 +34,8 @@ export interface PrintJobData {
   printerId?: string;
   /** 생성 대신 출력할 MinIO의 STL key(Meshy 결과). 있으면 SCAD 생성을 건너뛴다. */
   sourceKey?: string;
+  /** 컬러 출력할 MinIO의 GLB key(텍스처 있는 Meshy 결과). 있으면 Box 색에 맞춰 여러 색으로 슬라이싱한다. */
+  colorSourceKey?: string;
   /** 파이프라인의 현재 진행 단계. */
   stage: 'generate' | 'slice' | 'print' | 'printing' | 'done';
   /** 생성된 SCAD 파일 경로 (생성 단계 완료 후 설정). */
@@ -139,7 +141,9 @@ export class PrintJobProcessor extends WorkerHost {
     // slice → G-code (이미 완료된 경우 건너뜀)
     if (!gcodePath) {
       this.logger.log(`[${printTaskId}] 슬라이싱 시작`);
-      gcodePath = await this.slicerService.slice(stlPath, String(printTaskId));
+      gcodePath = job.data.colorSourceKey
+        ? await this.sliceInColor(job.data, job.data.colorSourceKey)
+        : await this.slicerService.slice(stlPath, String(printTaskId));
       await job.updateData({ ...job.data, stage: 'print', gcodePath });
       await this.updateProgress(printTaskId, 'print');
     }
@@ -172,6 +176,31 @@ export class PrintJobProcessor extends WorkerHost {
 
     await job.updateData({ ...job.data, stage: 'done' });
     this.logger.log(`[${printTaskId}] 파이프라인 완료`);
+  }
+
+  /** 프린터 Box에 꽂힌 PLA 색만 써서 컬러로 자른다. */
+  private async sliceInColor(
+    data: PrintJobData,
+    colorSourceKey: string,
+  ): Promise<string> {
+    const slots = (
+      await this.printerService.getBoxSlots(data.userId, data.printerId)
+    ).filter(({ inserted, material }) => inserted && material === 'PLA');
+    if (slots.length < 2) {
+      throw new UnrecoverableError(
+        '컬러로 출력하려면 프린터 Box에 PLA 필라멘트가 2개 이상 꽂혀 있어야 합니다.',
+      );
+    }
+    this.logger.log(
+      `[${data.printTaskId}] 컬러 슬라이싱: ${slots.map(({ slot, color }) => `${slot + 1}번 ${color}`).join(', ')}`,
+    );
+    const glb = await this.filesService.downloadBuffer(colorSourceKey);
+    return this.slicerService.sliceColor(
+      glb,
+      slots,
+      String(data.printTaskId),
+      MODEL_SIZE_MM,
+    );
   }
 
   // 파이프라인 완료는 프린터로 보낸 시점이다. 실제 완료는 QueueService가 프린터 상태로 갱신한다.

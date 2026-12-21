@@ -1,4 +1,10 @@
-import { IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import {
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+} from 'class-validator';
 
 export class CreatePrintTaskDto {
   @IsString()
@@ -16,4 +22,11 @@ export class CreatePrintTaskDto {
     message: 'meshyTaskId 형식이 올바르지 않습니다.',
   })
   meshyTaskId?: string;
+
+  /** multi면 Meshy 컬러 모델의 색을 프린터 Box에 꽂힌 PLA 색에 맞춰 여러 색으로 출력한다(meshyTaskId 필요). */
+  @IsOptional()
+  @IsIn(['single', 'multi'], {
+    message: 'colorMode는 single 또는 multi입니다.',
+  })
+  colorMode?: 'single' | 'multi';
 }

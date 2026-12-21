@@ -1,5 +1,10 @@
 import { InjectQueue } from '@nestjs/bullmq';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -39,7 +44,12 @@ export class QueueService {
     {
       printerId,
       meshyTaskId,
-    }: { printerId?: string; meshyTaskId?: string } = {},
+      colorMode,
+    }: {
+      printerId?: string;
+      meshyTaskId?: string;
+      colorMode?: 'single' | 'multi';
+    } = {},
   ): Promise<{ printTask: PrintTask; jobId: string }> {
     // 본인 프린터인지 요청 시점에 확인한다(없으면 404, 남의 것이면 403).
     const printer = printerId
@@ -51,6 +61,23 @@ export class QueueService {
       : undefined;
     if (sourceKey && !(await this.filesService.exists(sourceKey))) {
       throw new NotFoundException('출력할 Meshy 모델을 찾을 수 없습니다.');
+    }
+    // 컬러 출력은 텍스처가 있는 GLB(색 있는 Meshy 모델)로만 할 수 있다.
+    const colorSourceKey =
+      colorMode === 'multi' && meshyTaskId
+        ? `meshy/${userId}/${meshyTaskId}.glb`
+        : undefined;
+    if (colorMode === 'multi') {
+      if (!colorSourceKey) {
+        throw new BadRequestException(
+          '컬러 출력은 Meshy 모델(meshyTaskId)로만 할 수 있습니다.',
+        );
+      }
+      if (!(await this.filesService.exists(colorSourceKey))) {
+        throw new BadRequestException(
+          '이 모델에는 색 정보가 없어 컬러로 출력할 수 없습니다.',
+        );
+      }
     }
     const jobId = randomUUID();
     const printTask = await this.printTasks.save(
@@ -71,6 +98,7 @@ export class QueueService {
         prompt: artworkName,
         printerId: printer?.printerId,
         sourceKey,
+        colorSourceKey,
         stage: 'generate',
       } satisfies PrintJobData,
       { jobId, attempts: 3, backoff: { type: 'exponential', delay: 3000 } },

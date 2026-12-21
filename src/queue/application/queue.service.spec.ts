@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { Queue } from 'bullmq';
 import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
@@ -97,6 +97,36 @@ describe('QueueService 출력 대상 프린터', () => {
       expect.objectContaining({ sourceKey: 'meshy/7/abc-1.stl' }),
       expect.anything(),
     );
+  });
+
+  it('컬러 출력은 본인 Meshy GLB를 색 원본으로 넘긴다', async () => {
+    await service.createPrintTask(userId, '캐릭터', {
+      meshyTaskId: 'abc-1',
+      colorMode: 'multi',
+    });
+
+    expect(filesService.exists).toHaveBeenCalledWith('meshy/7/abc-1.glb');
+    expect(queue.add).toHaveBeenCalledWith(
+      'print-job',
+      expect.objectContaining({ colorSourceKey: 'meshy/7/abc-1.glb' }),
+      expect.anything(),
+    );
+  });
+
+  it('색 정보(GLB)가 없거나 Meshy 모델이 아니면 컬러 출력을 거절한다', async () => {
+    filesService.exists.mockImplementation((key: string) =>
+      Promise.resolve(key.endsWith('.stl')),
+    );
+    await expect(
+      service.createPrintTask(userId, '캐릭터', {
+        meshyTaskId: 'abc-1',
+        colorMode: 'multi',
+      }),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      service.createPrintTask(userId, '캐릭터', { colorMode: 'multi' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(queue.add).not.toHaveBeenCalled();
   });
 
   it('본인 경로에 Meshy STL이 없으면 404이고 작업을 만들지 않는다', async () => {
