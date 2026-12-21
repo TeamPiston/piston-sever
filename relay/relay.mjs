@@ -58,8 +58,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     '--url',
     `http://127.0.0.1:${PORT}`,
   ]);
+  let lastLog = '';
   tunnel.stderr.on('data', (chunk) => {
-    const url = String(chunk).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
+    lastLog = String(chunk);
+    // api.trycloudflare.com은 터널 요청 주소라 오류 메시지에도 나온다.
+    const url = lastLog.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
     if (url) console.log(`\n터널 주소: ${url[0]}\n→ 서버 프린터 URL에 이 주소를 넣으세요.\n`);
   });
   tunnel.on('error', (error) => {
@@ -67,7 +70,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     process.exit(1);
   });
   tunnel.on('exit', (code) => {
-    console.error(`cloudflared가 종료되었습니다(code ${code}).`);
+    console.error(`cloudflared가 종료되었습니다(code ${code}).\n${lastLog}`);
     process.exit(1);
   });
 }
