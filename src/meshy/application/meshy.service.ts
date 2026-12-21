@@ -48,6 +48,8 @@ export interface MeshyModelResponse {
   status: 'SUCCEEDED';
   modelUrl: string;
   thumbnailUrl?: string;
+  /** 색 있는 미리보기 모델. 텍스처 생성 전에 만든 모델에는 없다. */
+  glbUrl?: string;
   createdAt: string;
 }
 
@@ -129,21 +131,20 @@ export class MeshyService {
   async listTasks(userId: string): Promise<MeshyModelResponse[]> {
     const prefix = `meshy/${userId}/`;
     const objects = await this.filesService.listByPrefix(prefix);
-    const thumbnails = new Map(
-      objects
-        .filter(({ key }) => key.endsWith('.png'))
-        .map(({ key, url }) => [key.slice(0, -'.png'.length), url]),
-    );
+    const urls = new Map(objects.map(({ key, url }) => [key, url]));
     return objects
       .filter(({ key }) => key.endsWith('.stl'))
       .sort((a, b) => a.lastModified.getTime() - b.lastModified.getTime())
       .map(({ key, url, lastModified }) => {
-        const thumbnailUrl = thumbnails.get(key.slice(0, -'.stl'.length));
+        const base = key.slice(0, -'.stl'.length);
+        const thumbnailUrl = urls.get(`${base}.png`);
+        const glbUrl = urls.get(`${base}.glb`);
         return {
-          taskId: key.slice(prefix.length, -'.stl'.length),
+          taskId: base.slice(prefix.length),
           status: 'SUCCEEDED' as const,
           modelUrl: url,
           ...(thumbnailUrl ? { thumbnailUrl } : {}),
+          ...(glbUrl ? { glbUrl } : {}),
           createdAt: lastModified.toISOString(),
         };
       });
@@ -253,27 +254,45 @@ export class MeshyService {
       'model/stl',
     );
     this.logger.log(`Meshy STL 업로드 완료: ${modelUrl}`);
-    await this.uploadThumbnail(userId, taskId, task.thumbnailUrl);
+    await this.uploadExtra(
+      userId,
+      taskId,
+      'png',
+      'image/png',
+      task.thumbnailUrl,
+    );
+    await this.uploadExtra(
+      userId,
+      taskId,
+      'glb',
+      'model/gltf-binary',
+      task.modelUrls?.glb,
+    );
     return { modelUrl };
   }
 
-  /** 버전 목록에 보여줄 Meshy 미리보기 이미지. 없거나 실패해도 생성은 성공으로 둔다. */
-  private async uploadThumbnail(
+  /**
+   * 화면용 부가 파일(썸네일 png, 색 있는 미리보기 glb)을 STL 옆에 저장한다.
+   * 출력에는 STL만 쓰므로 없거나 실패해도 생성은 성공으로 둔다.
+   */
+  private async uploadExtra(
     userId: string,
     taskId: string,
-    thumbnailUrl: string | undefined,
+    extension: 'png' | 'glb',
+    contentType: string,
+    sourceUrl: string | undefined,
   ): Promise<void> {
-    if (!thumbnailUrl) return;
+    if (!sourceUrl) return;
     try {
-      const image = await this.meshyApiClient.downloadModel(thumbnailUrl);
+      const file = await this.meshyApiClient.downloadModel(sourceUrl);
       await this.filesService.uploadBuffer(
-        `meshy/${userId}/${taskId}.png`,
-        image,
-        'image/png',
+        `meshy/${userId}/${taskId}.${extension}`,
+        file,
+        contentType,
       );
     } catch (error) {
       this.logger.warn(
-        `Meshy 썸네일 저장 실패(${taskId}): ${(error as Error).message}`,
+        `Meshy ${extension} 저장 실패(${taskId}): ${(error as Error).message}`,
       );
     }
   }
