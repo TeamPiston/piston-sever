@@ -47,6 +47,7 @@ export interface MeshyModelResponse {
   taskId: string;
   status: 'SUCCEEDED';
   modelUrl: string;
+  thumbnailUrl?: string;
   createdAt: string;
 }
 
@@ -128,15 +129,24 @@ export class MeshyService {
   async listTasks(userId: string): Promise<MeshyModelResponse[]> {
     const prefix = `meshy/${userId}/`;
     const objects = await this.filesService.listByPrefix(prefix);
+    const thumbnails = new Map(
+      objects
+        .filter(({ key }) => key.endsWith('.png'))
+        .map(({ key, url }) => [key.slice(0, -'.png'.length), url]),
+    );
     return objects
       .filter(({ key }) => key.endsWith('.stl'))
       .sort((a, b) => a.lastModified.getTime() - b.lastModified.getTime())
-      .map(({ key, url, lastModified }) => ({
-        taskId: key.slice(prefix.length, -'.stl'.length),
-        status: 'SUCCEEDED',
-        modelUrl: url,
-        createdAt: lastModified.toISOString(),
-      }));
+      .map(({ key, url, lastModified }) => {
+        const thumbnailUrl = thumbnails.get(key.slice(0, -'.stl'.length));
+        return {
+          taskId: key.slice(prefix.length, -'.stl'.length),
+          status: 'SUCCEEDED' as const,
+          modelUrl: url,
+          ...(thumbnailUrl ? { thumbnailUrl } : {}),
+          createdAt: lastModified.toISOString(),
+        };
+      });
   }
 
   /**
@@ -243,7 +253,29 @@ export class MeshyService {
       'model/stl',
     );
     this.logger.log(`Meshy STL 업로드 완료: ${modelUrl}`);
+    await this.uploadThumbnail(userId, taskId, task.thumbnailUrl);
     return { modelUrl };
+  }
+
+  /** 버전 목록에 보여줄 Meshy 미리보기 이미지. 없거나 실패해도 생성은 성공으로 둔다. */
+  private async uploadThumbnail(
+    userId: string,
+    taskId: string,
+    thumbnailUrl: string | undefined,
+  ): Promise<void> {
+    if (!thumbnailUrl) return;
+    try {
+      const image = await this.meshyApiClient.downloadModel(thumbnailUrl);
+      await this.filesService.uploadBuffer(
+        `meshy/${userId}/${taskId}.png`,
+        image,
+        'image/png',
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Meshy 썸네일 저장 실패(${taskId}): ${(error as Error).message}`,
+      );
+    }
   }
 
   private async pollTask(

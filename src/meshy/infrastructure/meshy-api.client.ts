@@ -21,6 +21,7 @@ export interface MeshyTaskResult {
   status: MeshyTaskStatus;
   progress: number;
   modelUrls?: MeshyModelUrls;
+  thumbnailUrl?: string;
   taskError?: string;
 }
 
@@ -28,6 +29,7 @@ interface RawMeshyTask {
   status: MeshyTaskStatus;
   progress: number;
   model_urls?: MeshyModelUrls;
+  thumbnail_url?: string;
   task_error?: { message?: string };
 }
 
@@ -84,6 +86,7 @@ export class MeshyApiClient {
       status: raw.status,
       progress: raw.progress,
       modelUrls: raw.model_urls,
+      thumbnailUrl: raw.thumbnail_url,
       taskError: raw.task_error?.message,
     };
   }

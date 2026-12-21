@@ -94,6 +94,11 @@ describe('MeshyService', () => {
         url: 'http://f/old.stl',
         lastModified: new Date(1000),
       },
+      {
+        key: 'meshy/u1/old.png',
+        url: 'http://f/old.png',
+        lastModified: new Date(1001),
+      },
     ]);
 
     await expect(service.listTasks('u1')).resolves.toEqual([
@@ -101,6 +106,7 @@ describe('MeshyService', () => {
         taskId: 'old',
         status: 'SUCCEEDED',
         modelUrl: 'http://f/old.stl',
+        thumbnailUrl: 'http://f/old.png',
         createdAt: new Date(1000).toISOString(),
       },
       {
@@ -204,6 +210,7 @@ describe('MeshyService', () => {
       status: 'SUCCEEDED',
       progress: 100,
       modelUrls: { stl: 'https://meshy/x.stl' },
+      thumbnailUrl: 'https://meshy/x.png',
     };
     meshy.getTextTo3DTask
       .mockResolvedValueOnce(pending)
@@ -222,6 +229,32 @@ describe('MeshyService', () => {
       expect.any(Buffer),
       'model/stl',
     );
+    expect(files.uploadBuffer).toHaveBeenCalledWith(
+      'meshy/u1/task-1.png',
+      expect.any(Buffer),
+      'image/png',
+    );
+  });
+
+  it('썸네일 저장이 실패해도 생성은 성공으로 끝난다', async () => {
+    meshy.getTextTo3DTask.mockResolvedValue({
+      status: 'SUCCEEDED',
+      progress: 100,
+      modelUrls: { stl: 'https://meshy/x.stl' },
+      thumbnailUrl: 'https://meshy/x.png',
+    });
+    meshy.downloadModel
+      .mockResolvedValueOnce(Buffer.from('stl'))
+      .mockRejectedValueOnce(new Error('thumbnail 404'));
+
+    await expect(
+      service.completeGeneration({
+        userId: 'u1',
+        kind: 'text',
+        meshyTaskId: 'task-1',
+      }),
+    ).resolves.toEqual({ modelUrl: 'http://minio/model.stl' });
+    expect(files.uploadBuffer).toHaveBeenCalledTimes(1);
   });
 
   it('하루 상한(MESHY_DAILY_LIMIT)을 넘으면 429이고 Meshy 작업을 만들지 않는다', async () => {
