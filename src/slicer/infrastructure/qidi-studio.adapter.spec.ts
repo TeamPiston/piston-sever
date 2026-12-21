@@ -13,32 +13,58 @@ type ExecCallback = (
   stderr: string,
 ) => void;
 
-/** CLI 대신 출력 폴더(--outputdir)에 결과 파일을 쓰는 가짜 실행. */
-function fakeCli(write: (outDir: string) => Promise<void>, exitError?: Error) {
+/** CLI 대신 실행 인자를 기록하고 출력 폴더(--outputdir)에 결과 파일을 쓰는 가짜 실행. */
+function fakeCli(
+  write: (outDir: string) => Promise<void>,
+  exitError?: Error,
+): { args: string[]; process: Record<string, unknown> } {
+  const seen = { args: [] as string[], process: {} };
   (execFile as unknown as jest.Mock).mockImplementation(
     (_bin: string, args: string[], _opts: unknown, cb: ExecCallback) => {
+      seen.args = args;
       const outDir = args[args.indexOf('--outputdir') + 1];
-      void write(outDir).then(() => cb(exitError ?? null, '', ''));
+      const processPath =
+        args[args.indexOf('--load-settings') + 1].split(';')[1];
+      void fs
+        .readFile(processPath, 'utf8')
+        .then((text) => {
+          seen.process = JSON.parse(text) as Record<string, unknown>;
+          return write(outDir);
+        })
+        .then(() => cb(exitError ?? null, '', ''));
     },
   );
+  return seen;
 }
 
 describe('QidiStudioAdapter', () => {
   let dir: string;
+  let profileDir: string;
+  let env: Record<string, string>;
   let adapter: QidiStudioAdapter;
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qidi-'));
+    profileDir = path.join(dir, 'X 4 Series');
+    await fs.mkdir(path.join(profileDir, 'process'), { recursive: true });
+    await fs.writeFile(
+      path.join(profileDir, 'process', '0.20mm Standard @X-Max 4.json'),
+      JSON.stringify({ compatible_printers: ['X-Max 4 0.4 nozzle'] }),
+    );
+    env = { QIDI_PROFILE_DIR: profileDir };
     adapter = new QidiStudioAdapter({
-      get: (key: string, fallback: string) =>
-        key === 'QIDI_PROFILE_DIR' ? '/profiles/X 4 Series' : fallback,
+      get: (key: string, fallback?: string) => env[key] ?? fallback,
     } as unknown as ConfigService);
   });
 
   afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
-  it('X-Max 4 공식 설정으로 자르고 plate_1.gcode를 요청한 경로로 옮긴 뒤 임시 폴더를 지운다', async () => {
-    fakeCli((outDir) =>
+  const workFiles = async () =>
+    (await fs.readdir(dir)).filter((name) => name !== 'X 4 Series');
+
+  it('X-Max 4 공식 설정과 Textured PEI 판으로 자르고 결과만 남긴다', async () => {
+    const seen = fakeCli((outDir) =>
       fs.writeFile(path.join(outDir, 'plate_1.gcode'), 'G28'),
     );
     const gcodePath = path.join(dir, '1.gcode');
@@ -46,20 +72,54 @@ describe('QidiStudioAdapter', () => {
     await adapter.slice('/in/model.stl', gcodePath);
 
     expect(await fs.readFile(gcodePath, 'utf8')).toBe('G28');
-    expect(await fs.readdir(dir)).toEqual(['1.gcode']);
-    const [[, args]] = (execFile as unknown as jest.Mock).mock.calls as [
-      [string, string[]],
-    ];
-    expect(args).toEqual(
+    expect(await workFiles()).toEqual(['1.gcode']);
+    expect(seen.args).toEqual(
       expect.arrayContaining([
-        '--slice',
-        '--load-settings',
-        '/profiles/X 4 Series/machine/Qidi X-Max 4 0.4 nozzle.json;/profiles/X 4 Series/process/0.20mm Standard @X-Max 4.json',
         '--load-filaments',
-        '/profiles/X 4 Series/filament/Generic PLA @Qidi X-Max 4 0.4 nozzle.json',
+        path.join(
+          profileDir,
+          'filament',
+          'Generic PLA @Qidi X-Max 4 0.4 nozzle.json',
+        ),
         '/in/model.stl',
       ]),
     );
+    expect(seen.args[seen.args.indexOf('--load-settings') + 1]).toContain(
+      path.join(profileDir, 'machine', 'Qidi X-Max 4 0.4 nozzle.json'),
+    );
+    expect(seen.process).toMatchObject({
+      inherits: '0.20mm Standard @X-Max 4',
+      compatible_printers: ['X-Max 4 0.4 nozzle'],
+      curr_bed_type: 'Textured PEI Plate',
+    });
+  });
+
+  it('판 종류와 필라멘트는 env로 바꿀 수 있다', async () => {
+    env.QIDI_BED_TYPE = 'High Temp Plate';
+    env.QIDI_FILAMENT = 'QIDI PETG Tough';
+    const seen = fakeCli((outDir) =>
+      fs.writeFile(path.join(outDir, 'plate_1.gcode'), 'G28'),
+    );
+
+    await adapter.slice('/in/model.stl', path.join(dir, '3.gcode'));
+
+    expect(seen.process).toMatchObject({ curr_bed_type: 'High Temp Plate' });
+    expect(seen.args).toContain(
+      path.join(
+        profileDir,
+        'filament',
+        'QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle.json',
+      ),
+    );
+  });
+
+  it('모르는 판 이름은 자르기 전에 거부한다(CLI가 Cool Plate로 바꾸는 것 방지)', async () => {
+    env.QIDI_BED_TYPE = 'Smooth PEI Plate';
+
+    await expect(
+      adapter.slice('/in/model.stl', path.join(dir, '4.gcode')),
+    ).rejects.toThrow('알 수 없는 QIDI_BED_TYPE');
+    expect(execFile).not.toHaveBeenCalled();
   });
 
   it('실패하면 result.json의 이유를 담아 던지고 임시 폴더를 지운다', async () => {
@@ -78,6 +138,6 @@ describe('QidiStudioAdapter', () => {
     await expect(
       adapter.slice('/in/model.stl', path.join(dir, '2.gcode')),
     ).rejects.toThrow('Nothing to be sliced (code -51)');
-    expect(await fs.readdir(dir)).toEqual([]);
+    expect(await workFiles()).toEqual([]);
   });
 });
