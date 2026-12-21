@@ -7,10 +7,26 @@ import { promisify } from 'util';
 
 const execFileAsync = promisify(execFile);
 
-/** QIDI Studio에 들어 있는 X-Max 4 공식 설정(0.4 노즐, 0.20mm 표준, 일반 PLA). */
-const MACHINE = 'machine/Qidi X-Max 4 0.4 nozzle.json';
-const PROCESS = 'process/0.20mm Standard @X-Max 4.json';
-const FILAMENT = 'filament/Generic PLA @Qidi X-Max 4 0.4 nozzle.json';
+/**
+ * QIDI Studio에 들어 있는 공식 설정 이름. 프린터·판·필라멘트가 바뀌면 env로 바꾼다.
+ * 필라멘트 파일은 `<필라멘트> @<프린터>.json` 이름 규칙을 따른다.
+ */
+const DEFAULTS = {
+  QIDI_MACHINE: 'Qidi X-Max 4 0.4 nozzle',
+  QIDI_PROCESS: '0.20mm Standard @X-Max 4',
+  QIDI_FILAMENT: 'Generic PLA',
+  // 학교 X-Max 4 기본 판. CLI는 판을 지정하지 않으면 Cool Plate(PLA 35°C)로 자른다.
+  QIDI_BED_TYPE: 'Textured PEI Plate',
+};
+
+/** CLI는 모르는 판 이름을 조용히 Cool Plate(PLA 35°C)로 바꾸므로 미리 막는다. */
+const BED_TYPES = [
+  'Textured PEI Plate',
+  'High Temp Plate',
+  'Engineering Plate',
+  'Cool Plate',
+  'Supertack Plate',
+];
 
 /**
  * QIDI Studio CLI로 슬라이싱한다. QIDI 공식 시작 G-code가 들어가 QIDI Box 칸 선택·퍼지까지 처리된다.
@@ -30,9 +46,39 @@ export class QidiStudioAdapter {
       'QIDI_PROFILE_DIR',
       '/opt/qidi-studio/resources/profiles/X 4 Series',
     );
+    const setting = (key: keyof typeof DEFAULTS) =>
+      this.configService.get<string>(key) || DEFAULTS[key];
+    const machine = setting('QIDI_MACHINE');
+    const bedType = setting('QIDI_BED_TYPE');
+    if (!BED_TYPES.includes(bedType)) {
+      throw new Error(
+        `알 수 없는 QIDI_BED_TYPE: ${bedType} (가능: ${BED_TYPES.join(', ')})`,
+      );
+    }
     // CLI는 출력 폴더에 plate_1.gcode로 쓰므로 작업마다 임시 폴더를 쓴다.
     const outDir = await fs.mkdtemp(`${gcodePath}.`);
     try {
+      // 판 종류는 공정 설정에만 넣을 수 있어 공식 공정을 이어받는 설정을 만든다.
+      // 호환 프린터 목록이 없으면 CLI가 거부하므로 공식 공정 파일에서 가져온다.
+      const processName = setting('QIDI_PROCESS');
+      const { compatible_printers } = JSON.parse(
+        await fs.readFile(
+          path.join(profileDir, 'process', `${processName}.json`),
+          'utf8',
+        ),
+      ) as { compatible_printers?: string[] };
+      const processPath = path.join(outDir, 'process.json');
+      await fs.writeFile(
+        processPath,
+        JSON.stringify({
+          type: 'process',
+          name: 'piston process',
+          from: 'User',
+          inherits: processName,
+          compatible_printers,
+          curr_bed_type: bedType,
+        }),
+      );
       const args = [
         '--slice',
         '0',
@@ -41,9 +87,13 @@ export class QidiStudioAdapter {
         '--orient',
         '0',
         '--load-settings',
-        `${path.join(profileDir, MACHINE)};${path.join(profileDir, PROCESS)}`,
+        `${path.join(profileDir, 'machine', `${machine}.json`)};${processPath}`,
         '--load-filaments',
-        path.join(profileDir, FILAMENT),
+        path.join(
+          profileDir,
+          'filament',
+          `${setting('QIDI_FILAMENT')} @${machine}.json`,
+        ),
         '--outputdir',
         outDir,
         stlPath,
