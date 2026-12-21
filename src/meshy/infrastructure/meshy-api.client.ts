@@ -35,6 +35,12 @@ interface RawMeshyTask {
 
 const MESHY_BASE_URL = 'https://api.meshy.ai';
 
+/**
+ * 미리보기를 색 있는 모델(GLB)로 보여주려고 한 번의 요청에서 텍스처까지 만든다(20 → 30크레딧).
+ * 출력은 단색 필라멘트라 STL을 그대로 쓴다.
+ */
+const TEXTURE_OPTION = { should_texture: true, texture_model: 'meshy-7' };
+
 @Injectable()
 export class MeshyApiClient {
   constructor(private readonly configService: ConfigService) {}
@@ -42,7 +48,7 @@ export class MeshyApiClient {
   async createTextTo3DTask(prompt: string): Promise<string> {
     const response = await axios.post<{ result: string }>(
       `${MESHY_BASE_URL}/openapi/v2/text-to-3d`,
-      { mode: 'preview', prompt, ...this.modelOption() },
+      { prompt, ...TEXTURE_OPTION, ...this.modelOption() },
       { headers: this.authHeaders() },
     );
     return response.data.result;
@@ -59,8 +65,7 @@ export class MeshyApiClient {
   async createImageTo3DTask(imageUrl: string): Promise<string> {
     const response = await axios.post<{ result: string }>(
       `${MESHY_BASE_URL}/openapi/v1/image-to-3d`,
-      // 출력은 단색 필라멘트라 텍스처가 필요 없다(텍스처 30 → 메시만 20 크레딧).
-      { image_url: imageUrl, should_texture: false, ...this.modelOption() },
+      { image_url: imageUrl, ...TEXTURE_OPTION, ...this.modelOption() },
       { headers: this.authHeaders() },
     );
     return response.data.result;
@@ -99,7 +104,7 @@ export class MeshyApiClient {
     return { Authorization: `Bearer ${apiKey}` };
   }
 
-  /** MESHY_AI_MODEL(예: meshy-6-lite, 5크레딧)이 있으면 쓰고, 없으면 Meshy 기본 모델(latest, 20크레딧). */
+  /** MESHY_AI_MODEL(예: meshy-6-lite, 텍스처 포함 15크레딧)이 있으면 쓰고, 없으면 Meshy 기본 모델(latest, 30크레딧). */
   private modelOption(): { ai_model?: string } {
     const model = this.configService.get<string>('MESHY_AI_MODEL');
     return model ? { ai_model: model } : {};
