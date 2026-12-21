@@ -10,8 +10,8 @@
 | 파일 저장              | `OUTPUT_DIR` 환경변수 경로에 영구 보관                                                                                                                  |
 | 배포                   | Docker + docker-compose (Redis 포함)                                                                                                                    |
 | OpenSCAD 경로          | `OPENSCAD_BIN` 환경변수 (Dockerfile에 설치, 로컬 맥에서 오버라이드)                                                                                     |
-| CuraEngine 경로        | `CURA_BIN` 환경변수 (Dockerfile에 설치)                                                                                                                 |
-| CuraEngine 프로필      | Qidi Max 4 하드코딩 프로필 (`src/slicer/profiles/qidi_max4.def.json`)                                                                                   |
+| 슬라이서 경로          | `QIDI_STUDIO_BIN` 환경변수 (QIDI Studio CLI, Dockerfile에 설치)                                                                                         |
+| 슬라이서 프로필        | QIDI Studio에 들어 있는 X-Max 4 공식 설정 (`QIDI_PROFILE_DIR`)                                                                                          |
 | Moonraker              | `MOONRAKER_URL` 환경변수                                                                                                                                |
 | 폴더 구조              | 모듈별 `domain/application/infrastructure` 분리                                                                                                         |
 | openai 모듈            | OpenAI 클라이언트 Provider만 담당                                                                                                                       |
@@ -38,7 +38,7 @@ OUTPUT_DIR=./output
 
 # 바이너리 경로 (Dockerfile 기본값 사용, 로컬 맥에서 오버라이드)
 OPENSCAD_BIN=/usr/bin/openscad
-CURA_BIN=/usr/bin/CuraEngine
+QIDI_STUDIO_BIN=/opt/qidi-studio/AppRun
 
 # Redis
 REDIS_HOST=redis
@@ -71,7 +71,7 @@ src/
 │   ├── application/
 │   │   └── slicer.service.ts                 # STL → G-code 오케스트레이션
 │   ├── infrastructure/
-│   │   └── cura-engine.adapter.ts            # CuraEngine CLI 실행
+│   │   └── qidi-studio.adapter.ts            # QIDI Studio CLI 실행
 │   ├── profiles/
 │   │   └── qidi_max4.def.json                # Qidi Max 4 슬라이싱 프로필
 │   └── slicer.module.ts
@@ -231,7 +231,7 @@ DELETE /api/prints/:id
 
 ### docker-compose.yml 서비스
 
-- `app`: NestJS 앱 (OpenSCAD + CuraEngine 설치된 이미지)
+- `app`: NestJS 앱 (OpenSCAD + QIDI Studio 설치된 이미지)
 - `redis`: BullMQ용 Redis
 
 ### 볼륨
@@ -242,7 +242,7 @@ DELETE /api/prints/:id
 
 ```env
 OPENSCAD_BIN=/Applications/OpenSCAD.app/Contents/MacOS/OpenSCAD
-CURA_BIN=/path/to/CuraEngine
+QIDI_STUDIO_BIN=/path/to/qidi-studio
 REDIS_HOST=localhost
 ```
 
@@ -252,7 +252,7 @@ REDIS_HOST=localhost
 
 1. `openai` 모듈 — OpenAI Provider
 2. `openscad` 모듈 — Port + 두 Adapter + Service (CLI 실행)
-3. `slicer` 모듈 — CuraEngine CLI Adapter + Service
+3. `slicer` 모듈 — QIDI Studio CLI Adapter + Service
 4. `printer` 모듈 — Moonraker Adapter + Service
 5. `queue` 모듈 — Processor + Service + Controller
 6. `app.module.ts` — 전체 모듈 연결

@@ -1,17 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as path from 'path';
 import { FilesService } from '../../files/application/files.service';
-import { CuraEngineAdapter } from '../infrastructure/cura-engine.adapter';
+import { QidiStudioAdapter } from '../infrastructure/qidi-studio.adapter';
 
 /**
- * STL 파일을 CuraEngine을 통해 G-code로 슬라이싱하는 서비스.
+ * STL 파일을 QIDI Studio CLI로 G-code로 슬라이싱하는 서비스.
  */
 @Injectable()
 export class SlicerService {
   private readonly logger = new Logger(SlicerService.name);
 
   constructor(
-    private readonly curaEngine: CuraEngineAdapter,
+    private readonly qidiStudio: QidiStudioAdapter,
     private readonly filesService: FilesService,
   ) {}
 
@@ -23,7 +23,7 @@ export class SlicerService {
     const outputDir = await this.filesService.resolveOutputDir();
     const gcodePath = path.join(outputDir, `${jobId}.gcode`);
     this.logger.log(`슬라이싱 시작: ${stlPath} → ${gcodePath}`);
-    await this.curaEngine.slice(stlPath, gcodePath);
+    await this.qidiStudio.slice(stlPath, gcodePath);
     this.logger.log(`슬라이싱 완료: ${gcodePath}`);
     return gcodePath;
   }

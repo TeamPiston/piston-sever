@@ -1,7 +1,7 @@
 /**
  * 크기·원점이 제각각인 STL(Meshy 등)을 출력 가능한 형태로 맞춘다.
  * 가장 긴 변을 targetSizeMm로 비례 축소/확대하고, XY 중심을 원점에, 바닥을 z=0에 놓는다.
- * CuraEngine CLI는 원점을 출력판 가운데로 보므로 모델이 판 가운데 바닥에 놓인다.
+ * 판 위 배치는 슬라이서(QIDI Studio --arrange)가 한다.
  * 결과는 binary STL이다.
  */
 export function normalizeStl(input: Buffer, targetSizeMm: number): Buffer {
