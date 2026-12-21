@@ -6,6 +6,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
 import { FilesService } from '../../files/application/files.service';
+import { describeOpenAiError } from '../../openai/openai-error';
 import { OpenscadService } from '../../openscad/application/openscad.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
@@ -105,10 +106,19 @@ export class PrintJobProcessor extends WorkerHost {
         await fs.writeFile(stlPath, normalizeStl(source, MODEL_SIZE_MM));
       } else {
         this.logger.log(`[${printTaskId}] SCAD 생성 시작`);
-        scadPath = await this.openscadService.generateScad(
-          prompt,
-          String(printTaskId),
-        );
+        try {
+          scadPath = await this.openscadService.generateScad(
+            prompt,
+            String(printTaskId),
+          );
+        } catch (error) {
+          const described = describeOpenAiError(error);
+          if (!described) throw error;
+          // 크레딧 부족·키 오류는 다시 시도해도 같으므로 바로 실패시키고 이유를 남긴다.
+          throw described.retryable
+            ? new Error(described.message)
+            : new UnrecoverableError(described.message);
+        }
         stlPath = await this.openscadService.convertToStl(
           scadPath,
           String(printTaskId),
