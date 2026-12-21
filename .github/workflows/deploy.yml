@@ -14,23 +14,43 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # 빌드 캐시가 없으면 이미지 전체를 다시 받아 빌드해 오래 걸릴 수 있다(2코어 서버).
+    timeout-minutes: 90
     steps:
+      - name: Install sshpass
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+      # 서버 앞 게이트웨이가 SSH 접속을 자주 끊는다(connection reset). ssh 종료 코드 255(접속 실패)만
+      # 다시 시도하고, 배포 스크립트 자체가 실패하면(빌드 오류 등) 바로 멈춘다.
       - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          port: ${{ secrets.DEPLOY_PORT }}
-          username: ${{ secrets.DEPLOY_USER }}
-          password: ${{ secrets.DEPLOY_PASSWORD }}
-          # 빌드 캐시가 없으면 이미지 전체를 다시 받아 빌드해 오래 걸릴 수 있다(2코어 서버).
-          command_timeout: 90m
-          script: |
-            set -e
-            cd ${{ secrets.DEPLOY_PATH }}
-            git fetch origin main
-            git checkout main
-            git merge --ff-only origin/main
-            docker compose up -d --build
-            docker image prune -f
-            # 빌드 캐시가 디스크를 채우지 않도록 1주일 넘게 안 쓴 캐시는 지운다.
-            docker builder prune -f --filter until=168h
+        env:
+          SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          script=$(cat <<'SCRIPT'
+          set -e
+          cd "$DEPLOY_PATH"
+          git fetch origin main
+          git checkout main
+          git merge --ff-only origin/main
+          docker compose up -d --build
+          docker image prune -f
+          # 빌드 캐시가 디스크를 채우지 않도록 1주일 넘게 안 쓴 캐시는 지운다.
+          docker builder prune -f --filter until=168h
+          SCRIPT
+          )
+          for attempt in 1 2 3 4 5; do
+            code=0
+            sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+              -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -p "$DEPLOY_PORT" \
+              "$DEPLOY_USER@$DEPLOY_HOST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<< "$script" || code=$?
+            if [ "$code" -eq 0 ]; then exit 0; fi
+            if [ "$code" -ne 255 ]; then echo "배포 스크립트 실패 (exit $code)"; exit "$code"; fi
+            echo "SSH 접속 실패, 10초 뒤 다시 시도 ($attempt/5)"
+            sleep 10
+          done
+          echo "SSH 접속을 5번 모두 실패했습니다."
+          exit 1
