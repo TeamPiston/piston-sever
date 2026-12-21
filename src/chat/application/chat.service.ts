@@ -94,11 +94,18 @@ export class ChatService {
       .getMany();
     history.reverse();
 
-    const reply = await this.chatAiService.generateReply(
-      history,
-      message,
-      imageDataUri,
-    );
+    let reply: string;
+    try {
+      reply = await this.chatAiService.generateReply(
+        history,
+        message,
+        imageDataUri,
+      );
+    } catch (error) {
+      // 답을 못 만들었으면 질문만 남지 않게 지운다(다시 보내면 중복 질문이 쌓이지 않도록).
+      await this.chatMessageRepository.delete(userRow.chatId);
+      throw error;
+    }
 
     const assistantRow = await this.chatMessageRepository.save(
       this.chatMessageRepository.create({

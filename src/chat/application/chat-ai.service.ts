@@ -2,10 +2,13 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { OpenAI } from 'openai';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import { describeOpenAiError } from '../../openai/openai-error';
 import { OPENAI_CLIENT } from '../../openai/openai.provider';
 import { ChatMessage } from '../entities/chat-message.entity';
 
@@ -27,6 +30,8 @@ export function toBase64DataUri(buffer: Buffer, mimeType: string): string {
  */
 @Injectable()
 export class ChatAiService {
+  private readonly logger = new Logger(ChatAiService.name);
+
   constructor(
     @Inject(OPENAI_CLIENT) private readonly openai: OpenAI | null,
     private readonly configService: ConfigService,
@@ -69,15 +74,22 @@ export class ChatAiService {
       },
     ];
 
-    const response = await this.openai.chat.completions.create({
-      // 대화 보조라 작은 모델로 충분하다. 출력 품질이 중요한 SCAD 생성은 gpt-4o를 그대로 쓴다.
-      model:
-        this.configService.get<string>('OPENAI_CHAT_MODEL') || 'gpt-4o-mini',
-      messages,
-      max_completion_tokens: 800,
-    });
-
-    const content = response.choices[0]?.message.content;
+    let content: string | null | undefined;
+    try {
+      const response = await this.openai.chat.completions.create({
+        // 대화 보조라 작은 모델로 충분하다. 출력 품질이 중요한 SCAD 생성은 gpt-4o를 그대로 쓴다.
+        model:
+          this.configService.get<string>('OPENAI_CHAT_MODEL') || 'gpt-4o-mini',
+        messages,
+        max_completion_tokens: 800,
+      });
+      content = response.choices[0]?.message.content;
+    } catch (error) {
+      const described = describeOpenAiError(error);
+      if (!described) throw error;
+      this.logger.warn(`OpenAI 채팅 실패: ${(error as Error).message}`);
+      throw new ServiceUnavailableException(described.message);
+    }
     if (!content) {
       throw new InternalServerErrorException(
         'OpenAI로부터 응답을 생성하지 못했습니다.',
