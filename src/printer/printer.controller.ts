@@ -3,10 +3,13 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   Patch,
   Post,
+  StreamableFile,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PrinterService } from './application/printer.service';
 import { CreatePrinterDto } from './dto/create-printer.dto';
@@ -33,6 +36,15 @@ export class PrinterController {
   ): Promise<PrinterResponse[]> {
     const printers = await this.printerService.findAllByUser(user.userId);
     return printers.map(toPrinterResponse);
+  }
+
+  // 프론트가 1~2초마다 다시 부르므로 전역 한도(분당 60)와 따로 센다.
+  @Get('webcam/snapshot')
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Header('Content-Type', 'image/jpeg')
+  @Header('Cache-Control', 'no-store')
+  async webcamSnapshot(): Promise<StreamableFile> {
+    return new StreamableFile(await this.printerService.webcamSnapshot());
   }
 
   @Get(':id')

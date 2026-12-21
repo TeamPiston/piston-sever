@@ -1,0 +1,46 @@
+import { ServiceUnavailableException } from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
+import type { Repository } from 'typeorm';
+import type { Printer } from '../entities/printer.entity';
+import type { PrinterAdapterFactory } from '../infrastructure/printer-adapter.factory';
+import { PrinterService } from './printer.service';
+
+describe('PrinterService 웹캠 스냅샷', () => {
+  const serviceWith = (url?: string) =>
+    new PrinterService(
+      {} as Repository<Printer>,
+      {} as PrinterAdapterFactory,
+      { get: () => url ?? '' } as unknown as ConfigService,
+    );
+  const fetchMock = jest.spyOn(global, 'fetch');
+
+  afterEach(() => fetchMock.mockReset());
+
+  it('설정된 주소의 사진을 그대로 돌려준다', async () => {
+    fetchMock.mockResolvedValue(new Response(Buffer.from('jpeg')));
+
+    const image = await serviceWith('http://cam/snap').webcamSnapshot();
+
+    expect(image.toString()).toBe('jpeg');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://cam/snap',
+      expect.anything(),
+    );
+  });
+
+  it('주소가 없거나 웹캠이 응답하지 않으면 503', async () => {
+    await expect(serviceWith().webcamSnapshot()).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
+
+    fetchMock.mockResolvedValue(new Response('down', { status: 502 }));
+    await expect(
+      serviceWith('http://cam/snap').webcamSnapshot(),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+    await expect(
+      serviceWith('http://cam/snap').webcamSnapshot(),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+  });
+});

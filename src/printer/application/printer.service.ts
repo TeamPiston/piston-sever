@@ -3,6 +3,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -112,6 +113,22 @@ export class PrinterService {
   async cancel(): Promise<void> {
     this.logger.log('출력 취소 요청');
     await this.defaultAdapter().cancelPrint();
+  }
+
+  /** 기본 프린터 웹캠 사진 한 장. 프론트가 1~2초마다 다시 불러 실시간처럼 보여 준다. */
+  async webcamSnapshot(): Promise<Buffer> {
+    const url = this.configService.get<string>('WEBCAM_SNAPSHOT_URL', '');
+    if (!url) {
+      throw new ServiceUnavailableException('웹캠이 설정되지 않았습니다.');
+    }
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    } catch (error) {
+      this.logger.warn(`웹캠 스냅샷 실패: ${(error as Error).message}`);
+      throw new ServiceUnavailableException('웹캠에 연결할 수 없습니다.');
+    }
   }
 
   private defaultAdapter(): MoonrakerAdapter {
