@@ -99,6 +99,11 @@ describe('MeshyService', () => {
         url: 'http://f/old.png',
         lastModified: new Date(1001),
       },
+      {
+        key: 'meshy/u1/old.glb',
+        url: 'http://f/old.glb',
+        lastModified: new Date(1002),
+      },
     ]);
 
     await expect(service.listTasks('u1')).resolves.toEqual([
@@ -107,6 +112,7 @@ describe('MeshyService', () => {
         status: 'SUCCEEDED',
         modelUrl: 'http://f/old.stl',
         thumbnailUrl: 'http://f/old.png',
+        glbUrl: 'http://f/old.glb',
         createdAt: new Date(1000).toISOString(),
       },
       {
@@ -209,7 +215,7 @@ describe('MeshyService', () => {
     const done: MeshyTaskResult = {
       status: 'SUCCEEDED',
       progress: 100,
-      modelUrls: { stl: 'https://meshy/x.stl' },
+      modelUrls: { stl: 'https://meshy/x.stl', glb: 'https://meshy/x.glb' },
       thumbnailUrl: 'https://meshy/x.png',
     };
     meshy.getTextTo3DTask
@@ -233,6 +239,11 @@ describe('MeshyService', () => {
       'meshy/u1/task-1.png',
       expect.any(Buffer),
       'image/png',
+    );
+    expect(files.uploadBuffer).toHaveBeenCalledWith(
+      'meshy/u1/task-1.glb',
+      expect.any(Buffer),
+      'model/gltf-binary',
     );
   });
 
