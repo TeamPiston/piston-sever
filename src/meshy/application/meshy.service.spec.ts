@@ -50,7 +50,7 @@ describe('MeshyService', () => {
     getTextTo3DTask: jest.Mock;
     downloadModel: jest.Mock;
   };
-  let files: { uploadBuffer: jest.Mock };
+  let files: { uploadBuffer: jest.Mock; listByPrefix: jest.Mock };
   let service: MeshyService;
 
   beforeEach(() => {
@@ -67,6 +67,7 @@ describe('MeshyService', () => {
     };
     files = {
       uploadBuffer: jest.fn(() => Promise.resolve('http://minio/model.stl')),
+      listByPrefix: jest.fn(() => Promise.resolve([])),
     };
     service = new MeshyService(
       meshy as unknown as MeshyApiClient,
@@ -74,6 +75,42 @@ describe('MeshyService', () => {
       { get: () => '2' } as unknown as ConfigService,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
     );
+  });
+
+  it('본인 STL만 오래된 순으로 모델 목록을 돌려준다', async () => {
+    files.listByPrefix.mockResolvedValue([
+      {
+        key: 'meshy/u1/new.stl',
+        url: 'http://f/new.stl',
+        lastModified: new Date(2000),
+      },
+      {
+        key: 'meshy/u1/note.txt',
+        url: 'http://f/note.txt',
+        lastModified: new Date(0),
+      },
+      {
+        key: 'meshy/u1/old.stl',
+        url: 'http://f/old.stl',
+        lastModified: new Date(1000),
+      },
+    ]);
+
+    await expect(service.listTasks('u1')).resolves.toEqual([
+      {
+        taskId: 'old',
+        status: 'SUCCEEDED',
+        modelUrl: 'http://f/old.stl',
+        createdAt: new Date(1000).toISOString(),
+      },
+      {
+        taskId: 'new',
+        status: 'SUCCEEDED',
+        modelUrl: 'http://f/new.stl',
+        createdAt: new Date(2000).toISOString(),
+      },
+    ]);
+    expect(files.listByPrefix).toHaveBeenCalledWith('meshy/u1/');
   });
 
   it('Meshy 작업을 한 번 만들고 폴링 작업을 큐에 넣은 뒤 taskId를 돌려준다', async () => {
