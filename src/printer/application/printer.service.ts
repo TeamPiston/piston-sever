@@ -124,6 +124,19 @@ export class PrinterService {
     return adapter.getJob ? adapter.getJob() : null;
   }
 
+  /** 프린터 기록에서 출력 결과를 찾는다. 기록을 지원하지 않는 프린터면 undefined. */
+  async getJobResult(
+    userId: string,
+    printerId: string | undefined,
+    filename: string,
+    since: Date,
+  ): Promise<string | null | undefined> {
+    const adapter: PrinterPort = printerId
+      ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
+      : this.defaultAdapter();
+    return adapter.getJobResult?.(filename, since);
+  }
+
   /** 기본 프린터 웹캠 사진 한 장. 프론트가 1~2초마다 다시 불러 실시간처럼 보여 준다. */
   async webcamSnapshot(): Promise<Buffer> {
     const url = this.configService.get<string>('WEBCAM_SNAPSHOT_URL', '');

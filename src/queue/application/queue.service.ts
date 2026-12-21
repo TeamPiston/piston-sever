@@ -114,17 +114,33 @@ export class QueueService {
     const data = job?.data as PrintJobData | undefined;
     if (data?.stage !== 'done') return printTask;
 
-    let printerJob: PrinterJob | null;
+    const filename = `${printTask.id}.gcode`;
+    let patch: Partial<PrintTask> | null;
     try {
-      printerJob = await this.printerService.getJob(
+      const printerJob = await this.printerService.getJob(
         printTask.userId,
         data.printerId,
       );
+      patch = printTaskPatch(printerJob, filename);
+      // 프린터가 이 파일을 떠났으면(끝난 뒤 standby 등) 프린터 기록으로 결과를 정한다.
+      if (printerJob && printerJob.filename !== filename) {
+        const result = await this.printerService.getJobResult(
+          printTask.userId,
+          data.printerId,
+          filename,
+          printTask.createdAt,
+        );
+        patch =
+          result === undefined
+            ? printerJob.filename
+              ? FINISHED()
+              : null
+            : historyPatch(result);
+      }
     } catch (error) {
       this.logger.warn(`프린터 상태 조회 실패: ${(error as Error).message}`);
       return printTask;
     }
-    const patch = printTaskPatch(printerJob, `${printTask.id}.gcode`);
     if (!patch) return printTask;
     await this.printTasks.update(
       { id: printTask.id, status: 'PRINTING' },
@@ -210,16 +226,14 @@ const FINISHED = (): Partial<PrintTask> => ({
 /**
  * 프린터 상태를 PrintTask 변경으로 바꾼다. 바꿀 게 없으면 null.
  * - 진행 상황을 알 수 없는 프린터(null)는 보낸 시점에 완료로 본다.
- * - 프린터가 다른 파일을 출력하고 있으면 이 작업은 이미 끝난 것이다.
  */
 export function printTaskPatch(
   printerJob: PrinterJob | null,
   filename: string,
 ): Partial<PrintTask> | null {
   if (!printerJob) return FINISHED();
-  if (printerJob.filename !== filename) {
-    return printerJob.filename ? FINISHED() : null;
-  }
+  // 다른 파일로 넘어간 경우는 프린터 기록으로 판단한다(QueueService.syncWithPrinter).
+  if (printerJob.filename !== filename) return null;
   switch (printerJob.state) {
     case 'printing':
     case 'paused': {
@@ -248,4 +262,18 @@ export function printTaskPatch(
     default:
       return null;
   }
+}
+
+/** 프린터 기록의 최종 결과를 PrintTask 변경으로 바꾼다. 아직 진행 중이거나 기록이 없으면 null. */
+export function historyPatch(result: string | null): Partial<PrintTask> | null {
+  if (!result || result === 'in_progress') return null;
+  if (result === 'completed') return FINISHED();
+  if (result === 'cancelled') {
+    return { status: 'CANCELLED', stoppedAt: new Date() };
+  }
+  return {
+    status: 'FAILED',
+    failureReason: `프린터가 출력을 끝내지 못했습니다(${result}).`,
+    stoppedAt: new Date(),
+  };
 }
