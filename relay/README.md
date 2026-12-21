@@ -46,5 +46,6 @@ type piston_relay.pub
       ClientAliveCountMax 3
   ```
 
-- `.env`: `MOONRAKER_URL=http://172.17.0.1:7130`, `MOONRAKER_API_KEY=` (비움)
+- `.env`: `MOONRAKER_URL=http://172.17.0.1:7130`, `MOONRAKER_API_KEY=` (비움),
+  `WEBCAM_SNAPSHOT_URL=http://172.17.0.1:7131/webcam/?action=snapshot`
 - 연결 확인: `ss -ltn | grep 713` 에 172.17.0.1:7130, 7131이 보이면 노트북이 붙어 있다.
