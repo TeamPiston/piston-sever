@@ -57,12 +57,7 @@ export class SlicerService {
       path.resolve('src/slicer/profiles/qidi-x-max4-project.json'),
     );
 
-    const mesh = parseGlb(glb);
-    const palette = slots.map(({ slot, color }) => ({
-      slot,
-      rgb: hexToRgb(color),
-    }));
-    const labels = paintTriangles(mesh, palette);
+    const { mesh, labels } = this.paint(glb, slots);
     const template = JSON.parse(
       await fs.readFile(templatePath, 'utf8'),
     ) as Record<string, unknown>;
@@ -87,5 +82,25 @@ export class SlicerService {
     }
     this.logger.log(`컬러 슬라이싱 완료: ${gcodePath}`);
     return gcodePath;
+  }
+
+  /**
+   * 컬러 출력과 똑같이 칠한 결과(삼각형별 palette 인덱스). 출력 확인창의 컬러 미리보기에 쓴다.
+   * GLB 삼각형 순서와 같다.
+   */
+  paintForPreview(
+    glb: Buffer,
+    slots: { slot: number; color: string }[],
+  ): Uint8Array {
+    return this.paint(glb, slots).labels;
+  }
+
+  private paint(glb: Buffer, slots: { slot: number; color: string }[]) {
+    const mesh = parseGlb(glb);
+    const palette = slots.map(({ slot, color }) => ({
+      slot,
+      rgb: hexToRgb(color),
+    }));
+    return { mesh, labels: paintTriangles(mesh, palette) };
   }
 }

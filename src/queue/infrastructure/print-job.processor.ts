@@ -183,9 +183,10 @@ export class PrintJobProcessor extends WorkerHost {
     data: PrintJobData,
     colorSourceKey: string,
   ): Promise<string> {
-    const slots = (
-      await this.printerService.getBoxSlots(data.userId, data.printerId)
-    ).filter(({ inserted, material }) => inserted && material === 'PLA');
+    const slots = await this.printerService.getColorSlots(
+      data.userId,
+      data.printerId,
+    );
     if (slots.length < 2) {
       throw new UnrecoverableError(
         '컬러로 출력하려면 프린터 Box에 PLA 필라멘트가 2개 이상 꽂혀 있어야 합니다.',

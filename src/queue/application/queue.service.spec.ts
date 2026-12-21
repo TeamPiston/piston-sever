@@ -3,6 +3,7 @@ import type { Queue } from 'bullmq';
 import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
+import type { SlicerService } from '../../slicer/application/slicer.service';
 import type { PrintTask } from '../entities/print-task.entity';
 import { historyPatch, printTaskPatch, QueueService } from './queue.service';
 
@@ -21,8 +22,10 @@ describe('QueueService 출력 대상 프린터', () => {
     cancelOnPrinter: jest.Mock;
     getJob: jest.Mock;
     getJobResult: jest.Mock;
+    getColorSlots: jest.Mock;
   };
-  let filesService: { exists: jest.Mock };
+  let filesService: { exists: jest.Mock; downloadBuffer: jest.Mock };
+  let slicerService: { paintForPreview: jest.Mock };
   let service: QueueService;
 
   beforeEach(() => {
@@ -43,13 +46,21 @@ describe('QueueService 출력 대상 프린터', () => {
       cancelOnPrinter: jest.fn(),
       getJob: jest.fn(),
       getJobResult: jest.fn(),
+      getColorSlots: jest.fn(),
     };
-    filesService = { exists: jest.fn(() => Promise.resolve(true)) };
+    filesService = {
+      exists: jest.fn(() => Promise.resolve(true)),
+      downloadBuffer: jest.fn(() => Promise.resolve(Buffer.from('glb'))),
+    };
+    slicerService = {
+      paintForPreview: jest.fn(() => new Uint8Array([0, 1, 1])),
+    };
     service = new QueueService(
       queue as unknown as Queue,
       printTasks as unknown as Repository<PrintTask>,
       printerService as unknown as PrinterService,
       filesService as unknown as FilesService,
+      slicerService as unknown as SlicerService,
     );
   });
 
@@ -97,6 +108,38 @@ describe('QueueService 출력 대상 프린터', () => {
       expect.objectContaining({ sourceKey: 'meshy/7/abc-1.stl' }),
       expect.anything(),
     );
+  });
+
+  it('컬러 미리보기는 출력과 같은 Box 칸으로 칠한 결과를 돌려준다', async () => {
+    printerService.getColorSlots.mockResolvedValue([
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+      { slot: 3, inserted: true, material: 'PLA', color: '#000000' },
+    ]);
+
+    await expect(service.colorPreview(userId, 'abc-1')).resolves.toEqual({
+      palette: [
+        { slot: 0, color: '#FFFFFF' },
+        { slot: 3, color: '#000000' },
+      ],
+      labels: Buffer.from([0, 1, 1]).toString('base64'),
+    });
+    expect(filesService.downloadBuffer).toHaveBeenCalledWith(
+      'meshy/7/abc-1.glb',
+    );
+  });
+
+  it('컬러 미리보기: 색 정보가 없으면 404, Box PLA가 2개 미만이면 400', async () => {
+    filesService.exists.mockResolvedValueOnce(false);
+    await expect(service.colorPreview(userId, 'abc-1')).rejects.toThrow(
+      NotFoundException,
+    );
+    printerService.getColorSlots.mockResolvedValue([
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+    ]);
+    await expect(service.colorPreview(userId, 'abc-1')).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(slicerService.paintForPreview).not.toHaveBeenCalled();
   });
 
   it('컬러 출력은 본인 Meshy GLB를 색 원본으로 넘긴다', async () => {
