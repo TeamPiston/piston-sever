@@ -10,6 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
+import { PrinterJob, PrinterPort } from '../domain/ports/printer.port';
 import { CreatePrinterDto } from '../dto/create-printer.dto';
 import { UpdatePrinterDto } from '../dto/update-printer.dto';
 import { Printer } from '../entities/printer.entity';
@@ -113,6 +114,14 @@ export class PrinterService {
   async cancel(): Promise<void> {
     this.logger.log('출력 취소 요청');
     await this.defaultAdapter().cancelPrint();
+  }
+
+  /** printerId가 없으면 기본 프린터. 진행 상황을 알 수 없는 프린터면 null. */
+  async getJob(userId: string, printerId?: string): Promise<PrinterJob | null> {
+    const adapter: PrinterPort = printerId
+      ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
+      : this.defaultAdapter();
+    return adapter.getJob ? adapter.getJob() : null;
   }
 
   /** 기본 프린터 웹캠 사진 한 장. 프론트가 1~2초마다 다시 불러 실시간처럼 보여 준다. */

@@ -174,16 +174,13 @@ export class PrintJobProcessor extends WorkerHost {
     this.logger.log(`[${printTaskId}] 파이프라인 완료`);
   }
 
-  // 취소(CANCELLED)된 행을 완료/실패로 덮어쓰지 않도록 PRINTING인 행만 갱신한다.
+  // 파이프라인 완료는 프린터로 보낸 시점이다. 실제 완료는 QueueService가 프린터 상태로 갱신한다.
   @OnWorkerEvent('completed')
   async onCompleted(job: Job<PrintJobData>): Promise<void> {
-    await this.printTasks.update(
-      { id: job.data.printTaskId, status: 'PRINTING' },
-      { status: 'COMPLETED', progress: 100, stoppedAt: new Date() },
-    );
     await this.removeWorkFiles(job.data);
   }
 
+  // 취소(CANCELLED)된 행을 실패로 덮어쓰지 않도록 PRINTING인 행만 갱신한다.
   @OnWorkerEvent('failed')
   async onFailed(
     job: Job<PrintJobData> | undefined,

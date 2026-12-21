@@ -74,12 +74,9 @@ describe('PrintJobProcessor 출력 단계', () => {
     );
   });
 
-  it('완료 처리는 취소된 행을 덮어쓰지 않도록 PRINTING인 행만 바꾼다', async () => {
+  it('프린터로 보낸 것만으로는 완료 처리하지 않는다(실제 완료는 프린터 상태로 갱신)', async () => {
     await processor.onCompleted(jobAt('done'));
 
-    expect(printTasks.update).toHaveBeenCalledWith(
-      { id: 1, status: 'PRINTING' },
-      expect.objectContaining({ status: 'COMPLETED' }),
-    );
+    expect(printTasks.update).not.toHaveBeenCalled();
   });
 });
