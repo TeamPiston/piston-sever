@@ -1,4 +1,10 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { ConfigService } from '@nestjs/config';
 import type { Queue } from 'bullmq';
 import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
@@ -15,6 +21,7 @@ describe('QueueService 출력 대상 프린터', () => {
     save: jest.Mock;
     findOne: jest.Mock;
     update: jest.Mock;
+    find: jest.Mock;
   };
   let printerService: {
     findOneOwned: jest.Mock;
@@ -23,6 +30,7 @@ describe('QueueService 출력 대상 프린터', () => {
     getJob: jest.Mock;
     getJobResult: jest.Mock;
     getColorSlots: jest.Mock;
+    isReachable: jest.Mock;
   };
   let filesService: { exists: jest.Mock; downloadBuffer: jest.Mock };
   let slicerService: { paintForPreview: jest.Mock };
@@ -37,6 +45,7 @@ describe('QueueService 출력 대상 프린터', () => {
       ),
       findOne: jest.fn(),
       update: jest.fn(),
+      find: jest.fn(() => Promise.resolve([])),
     };
     printerService = {
       findOneOwned: jest.fn(() =>
@@ -47,6 +56,7 @@ describe('QueueService 출력 대상 프린터', () => {
       getJob: jest.fn(),
       getJobResult: jest.fn(),
       getColorSlots: jest.fn(),
+      isReachable: jest.fn(() => Promise.resolve(true)),
     };
     filesService = {
       exists: jest.fn(() => Promise.resolve(true)),
@@ -61,6 +71,7 @@ describe('QueueService 출력 대상 프린터', () => {
       printerService as unknown as PrinterService,
       filesService as unknown as FilesService,
       slicerService as unknown as SlicerService,
+      { get: (_key: string, fallback: unknown) => fallback } as ConfigService,
     );
   });
 
@@ -107,6 +118,86 @@ describe('QueueService 출력 대상 프린터', () => {
       'print-job',
       expect.objectContaining({ sourceKey: 'meshy/7/abc-1.stl' }),
       expect.anything(),
+    );
+  });
+
+  it('프린터에 닿지 않으면 작업을 만들지 않고 503', async () => {
+    printerService.isReachable.mockResolvedValue(false);
+
+    await expect(service.createPrintTask(userId, '거치대')).rejects.toThrow(
+      ServiceUnavailableException,
+    );
+    expect(printTasks.save).not.toHaveBeenCalled();
+  });
+
+  it('단색 칸은 꽂힌 PLA 칸만 고를 수 있고, 요청 옵션을 저장해 큐로 넘긴다', async () => {
+    printerService.getColorSlots.mockResolvedValue([
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+      { slot: 3, inserted: true, material: 'PLA', color: '#000000' },
+    ]);
+    await expect(
+      service.createPrintTask(userId, '거치대', { slot: 2 }),
+    ).rejects.toThrow(BadRequestException);
+
+    await service.createPrintTask(userId, '거치대', {
+      slot: 3,
+      sizeMm: 50,
+      support: true,
+    });
+    expect(printTasks.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        requestOptions: { slot: 3, sizeMm: 50, support: true },
+      }),
+    );
+    expect(queue.add).toHaveBeenLastCalledWith(
+      'print-job',
+      expect.objectContaining({ slot: 3, sizeMm: 50, support: true }),
+      expect.anything(),
+    );
+  });
+
+  it('끝난 출력은 처음 옵션 그대로 다시 출력하고, 출력 중이면 409', async () => {
+    printTasks.findOne.mockResolvedValueOnce({ id: 1, status: 'PRINTING' });
+    await expect(service.retryPrintTask(userId, 1)).rejects.toThrow(
+      ConflictException,
+    );
+
+    printTasks.findOne.mockResolvedValueOnce({
+      id: 1,
+      status: 'FAILED',
+      artworkName: '고양이',
+      requestOptions: { meshyTaskId: 'abc-1', sizeMm: 60 },
+    });
+    await service.retryPrintTask(userId, 1);
+    expect(queue.add).toHaveBeenLastCalledWith(
+      'print-job',
+      expect.objectContaining({
+        prompt: '고양이',
+        sourceKey: 'meshy/7/abc-1.stl',
+        sizeMm: 60,
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('백그라운드 동기화는 출력 중인 모든 작업을 프린터 상태로 갱신한다', async () => {
+    printTasks.find.mockResolvedValue([
+      { id: 1, userId, status: 'PRINTING', jobId: 'j', createdAt: new Date() },
+    ]);
+    queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '1.gcode',
+      progress: 0.5,
+      printDurationSec: 100,
+      message: '',
+    });
+
+    await service.syncPrintingTasks();
+
+    expect(printTasks.update).toHaveBeenCalledWith(
+      { id: 1, status: 'PRINTING' },
+      expect.objectContaining({ progress: 50 }),
     );
   });
 
@@ -336,6 +427,14 @@ describe('printTaskPatch', () => {
     ['error', 'FAILED'],
   ])('프린터 %s → %s', (state, status) => {
     expect(printTaskPatch(job(state), '1.gcode')).toMatchObject({ status });
+  });
+
+  it('슬라이서 예상 시간이 있으면 남은 시간을 그것으로 계산한다', () => {
+    // 경과 시간 기준이면 60초/0.5 → 1분 남음, 예상 시간(2시간) 기준이면 60분 남음
+    expect(printTaskPatch(job('printing'), '1.gcode', 7200)).toMatchObject({
+      progress: 50,
+      remainingMinutes: 60,
+    });
   });
 
   it('오류면 프린터 메시지를 실패 이유로 남긴다', () => {

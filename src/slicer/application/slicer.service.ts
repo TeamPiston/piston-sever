@@ -6,11 +6,13 @@ import { FilesService } from '../../files/application/files.service';
 import { QidiStudioAdapter } from '../infrastructure/qidi-studio.adapter';
 import {
   buildPainted3mf,
+  estimatedSeconds,
   hexToRgb,
   orientForPrint,
   paintTriangles,
   parseGlb,
   projectSettingsFor,
+  useBoxSlot,
 } from './color-print';
 
 /**
@@ -30,11 +32,21 @@ export class SlicerService {
    * 주어진 STL 파일을 슬라이싱하여 jobId 기준 파일명의 G-code를 출력 디렉터리에 생성하고,
    * 생성된 G-code 파일 경로를 반환한다.
    */
-  async slice(stlPath: string, jobId: string): Promise<string> {
+  async slice(
+    stlPath: string,
+    jobId: string,
+    { support, slot = 0 }: { support?: boolean; slot?: number } = {},
+  ): Promise<string> {
     const outputDir = await this.filesService.resolveOutputDir();
     const gcodePath = path.join(outputDir, `${jobId}.gcode`);
     this.logger.log(`슬라이싱 시작: ${stlPath} → ${gcodePath}`);
-    await this.qidiStudio.slice(stlPath, gcodePath);
+    await this.qidiStudio.slice(stlPath, gcodePath, { support });
+    if (slot !== 0) {
+      await fs.writeFile(
+        gcodePath,
+        useBoxSlot(await fs.readFile(gcodePath, 'utf8'), slot),
+      );
+    }
     this.logger.log(`슬라이싱 완료: ${gcodePath}`);
     return gcodePath;
   }
@@ -48,6 +60,7 @@ export class SlicerService {
     slots: { slot: number; color: string }[],
     jobId: string,
     sizeMm: number,
+    support = false,
   ): Promise<string> {
     const outputDir = await this.filesService.resolveOutputDir();
     const threeMfPath = path.join(outputDir, `${jobId}.3mf`);
@@ -71,7 +84,7 @@ export class SlicerService {
         mesh.indices,
         labels,
         slots.map(({ slot }) => slot + 1),
-        projectSettingsFor(template, boxColors),
+        projectSettingsFor(template, boxColors, support),
       ),
     );
     this.logger.log(`컬러 슬라이싱 시작: ${threeMfPath} → ${gcodePath}`);
@@ -102,5 +115,17 @@ export class SlicerService {
       rgb: hexToRgb(color),
     }));
     return { mesh, labels: paintTriangles(mesh, palette) };
+  }
+
+  /** G-code 머리말에서 슬라이서 예상 출력 시간(초)을 읽는다. */
+  async estimatedSeconds(gcodePath: string): Promise<number | null> {
+    const file = await fs.open(gcodePath, 'r');
+    try {
+      const head = Buffer.alloc(64 * 1024);
+      const { bytesRead } = await file.read(head, 0, head.length, 0);
+      return estimatedSeconds(head.subarray(0, bytesRead).toString('utf8'));
+    } finally {
+      await file.close();
+    }
   }
 }

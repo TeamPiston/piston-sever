@@ -1,9 +1,13 @@
 import {
+  IsBoolean,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
+  Max,
+  Min,
 } from 'class-validator';
 
 export class CreatePrintTaskDto {
@@ -29,4 +33,23 @@ export class CreatePrintTaskDto {
     message: 'colorMode는 single 또는 multi입니다.',
   })
   colorMode?: 'single' | 'multi';
+
+  /** 단색 출력에 쓸 프린터 Box 칸(0~3). 생략하면 1번 칸(0). 컬러 출력이면 무시한다. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(3)
+  slot?: number;
+
+  /** 가장 긴 변 길이(mm). Meshy 모델에만 적용, 생략하면 80. */
+  @IsOptional()
+  @IsInt()
+  @Min(20)
+  @Max(200)
+  sizeMm?: number;
+
+  /** 공중에 뜬 부분을 받치는 자동 서포트(tree). 생략하면 끔. */
+  @IsOptional()
+  @IsBoolean()
+  support?: boolean;
 }

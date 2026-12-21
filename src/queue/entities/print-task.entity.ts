@@ -5,6 +5,19 @@ import {
   PrimaryGeneratedColumn,
 } from 'typeorm';
 
+/** 출력 요청 옵션(POST /api/prints 본문 중 artworkName 제외). */
+export interface PrintRequestOptions {
+  printerId?: string;
+  meshyTaskId?: string;
+  colorMode?: 'single' | 'multi';
+  /** 단색 출력에 쓸 Box 칸(0부터) */
+  slot?: number;
+  /** 가장 긴 변(mm), Meshy 모델만 */
+  sizeMm?: number;
+  /** 자동 서포트 */
+  support?: boolean;
+}
+
 export type PrintTaskStatus = 'PRINTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
 @Entity('print_tasks')
@@ -81,6 +94,14 @@ export class PrintTask {
     default: '',
   })
   estimatedEndTime: string;
+
+  /** 슬라이서가 계산한 전체 출력 예상 시간(초). 남은 시간 계산의 기준. */
+  @Column({ name: 'estimated_seconds', type: 'int', nullable: true })
+  estimatedSeconds: number | null;
+
+  /** 처음 요청한 출력 옵션. 다시 출력할 때 그대로 쓴다. */
+  @Column({ name: 'request_options', type: 'jsonb', nullable: true })
+  requestOptions: PrintRequestOptions | null;
 
   @CreateDateColumn({
     name: 'created_at',

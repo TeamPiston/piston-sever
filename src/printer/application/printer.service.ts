@@ -145,6 +145,14 @@ export class PrinterService {
     return (await adapter.getBoxSlots?.()) ?? [];
   }
 
+  /** 출력을 보낼 프린터(printerId 없으면 기본 프린터)에 지금 닿는지. */
+  async isReachable(userId: string, printerId?: string): Promise<boolean> {
+    const adapter: PrinterPort = printerId
+      ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
+      : this.defaultAdapter();
+    return (await adapter.getStatus()) !== 'offline';
+  }
+
   /** 컬러 출력에 쓸 칸: 필라멘트가 꽂힌 PLA만(PETG 등과 섞지 않는다). */
   async getColorSlots(userId: string, printerId?: string): Promise<BoxSlot[]> {
     return (await this.getBoxSlots(userId, printerId)).filter(

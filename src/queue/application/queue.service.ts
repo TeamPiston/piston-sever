@@ -1,10 +1,15 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -13,7 +18,7 @@ import { FilesService } from '../../files/application/files.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
 import type { PrinterJob } from '../../printer/domain/ports/printer.port';
-import { PrintTask } from '../entities/print-task.entity';
+import { PrintRequestOptions, PrintTask } from '../entities/print-task.entity';
 import {
   PRINT_PIPELINE_QUEUE,
   PrintJobData,
@@ -24,8 +29,10 @@ import {
  * 동기화하여 조회/취소를 제공하는 서비스.
  */
 @Injectable()
-export class QueueService {
+export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(QueueService.name);
+  private syncTimer: ReturnType<typeof setInterval> | undefined;
+  private syncing = false;
 
   constructor(
     @InjectQueue(PRINT_PIPELINE_QUEUE) private readonly queue: Queue,
@@ -34,7 +41,40 @@ export class QueueService {
     private readonly printerService: PrinterService,
     private readonly filesService: FilesService,
     private readonly slicerService: SlicerService,
+    private readonly configService: ConfigService,
   ) {}
+
+  /**
+   * 마이페이지를 열지 않아도 출력 중인 작업을 프린터 상태로 주기적으로 갱신한다.
+   * PRINT_SYNC_INTERVAL_MS(기본 60초), 0이면 끈다.
+   */
+  onApplicationBootstrap(): void {
+    const interval = Number(
+      this.configService.get<string>('PRINT_SYNC_INTERVAL_MS', '60000'),
+    );
+    if (!(interval > 0)) return;
+    this.syncTimer = setInterval(() => void this.syncPrintingTasks(), interval);
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.syncTimer);
+  }
+
+  /** 출력 중(PRINTING)인 모든 작업을 프린터 상태로 갱신한다. 앞선 갱신이 안 끝났으면 건너뛴다. */
+  async syncPrintingTasks(): Promise<void> {
+    if (this.syncing) return;
+    this.syncing = true;
+    try {
+      const tasks = await this.printTasks.find({
+        where: { status: 'PRINTING' },
+      });
+      for (const task of tasks) await this.syncWithPrinter(task);
+    } catch (error) {
+      this.logger.warn(`출력 상태 동기화 실패: ${(error as Error).message}`);
+    } finally {
+      this.syncing = false;
+    }
+  }
 
   /**
    * PrintTask 행을 생성하고, 고유 jobId로 'generate' 단계의 출력 파이프라인
@@ -43,16 +83,10 @@ export class QueueService {
   async createPrintTask(
     userId: string,
     artworkName: string,
-    {
-      printerId,
-      meshyTaskId,
-      colorMode,
-    }: {
-      printerId?: string;
-      meshyTaskId?: string;
-      colorMode?: 'single' | 'multi';
-    } = {},
+    options: PrintRequestOptions = {},
   ): Promise<{ printTask: PrintTask; jobId: string }> {
+    const { printerId, meshyTaskId, colorMode, slot, sizeMm, support } =
+      options;
     // 본인 프린터인지 요청 시점에 확인한다(없으면 404, 남의 것이면 403).
     const printer = printerId
       ? await this.printerService.findOneOwned(userId, printerId)
@@ -81,6 +115,20 @@ export class QueueService {
         );
       }
     }
+    // 프린터에 닿지 않으면(중계 노트북 꺼짐 등) 작업을 만들기 전에 알린다.
+    if (!(await this.printerService.isReachable(userId, printerId))) {
+      throw new ServiceUnavailableException(
+        '프린터에 연결할 수 없습니다. 프린터실 중계 노트북이 켜져 있는지 확인해 주세요.',
+      );
+    }
+    if (colorMode !== 'multi' && slot !== undefined) {
+      const slots = await this.printerService.getColorSlots(userId, printerId);
+      if (!slots.some((candidate) => candidate.slot === slot)) {
+        throw new BadRequestException(
+          `Box ${slot + 1}번 칸에 꽂힌 PLA 필라멘트가 없습니다.`,
+        );
+      }
+    }
     const jobId = randomUUID();
     const printTask = await this.printTasks.save(
       this.printTasks.create({
@@ -89,6 +137,7 @@ export class QueueService {
         jobId,
         printerName: printer?.name ?? null,
         status: 'PRINTING',
+        requestOptions: options,
       }),
     );
 
@@ -101,12 +150,40 @@ export class QueueService {
         printerId: printer?.printerId,
         sourceKey,
         colorSourceKey,
+        slot: colorMode === 'multi' ? undefined : slot,
+        sizeMm,
+        support,
         stage: 'generate',
       } satisfies PrintJobData,
       { jobId, attempts: 3, backoff: { type: 'exponential', delay: 3000 } },
     );
 
     return { printTask, jobId };
+  }
+
+  /** 끝난 출력을 처음과 같은 옵션으로 다시 출력한다. 아직 출력 중이면 409. */
+  async retryPrintTask(
+    userId: string,
+    printTaskId: number,
+  ): Promise<{ printTask: PrintTask; jobId: string }> {
+    const previous = await this.printTasks.findOne({
+      where: { id: printTaskId, userId },
+    });
+    if (!previous) {
+      throw new NotFoundException(
+        `출력 작업 ${printTaskId}를 찾을 수 없습니다.`,
+      );
+    }
+    if (previous.status === 'PRINTING') {
+      throw new ConflictException(
+        '아직 출력 중인 작업은 다시 출력할 수 없습니다.',
+      );
+    }
+    return this.createPrintTask(
+      userId,
+      previous.artworkName,
+      previous.requestOptions ?? {},
+    );
   }
 
   /**
@@ -289,6 +366,7 @@ const FINISHED = (): Partial<PrintTask> => ({
 export function printTaskPatch(
   printerJob: PrinterJob | null,
   filename: string,
+  estimatedSeconds: number | null = null,
 ): Partial<PrintTask> | null {
   if (!printerJob) return FINISHED();
   // 다른 파일로 넘어간 경우는 프린터 기록으로 판단한다(QueueService.syncWithPrinter).
@@ -297,13 +375,18 @@ export function printTaskPatch(
     case 'printing':
     case 'paused': {
       const { progress, printDurationSec } = printerJob;
-      const remainingSec =
-        progress > 0 ? (printDurationSec * (1 - progress)) / progress : 0;
+      // 슬라이서 예상 시간이 있으면 그것을 기준으로 한다. 실제 경과 시간으로 나누면 초반에
+      // 시작 절차(필라멘트 투입·퍼지·예열) 시간 때문에 크게 부풀려진다.
+      const remainingSec = estimatedSeconds
+        ? estimatedSeconds * (1 - progress)
+        : progress > 0
+          ? (printDurationSec * (1 - progress)) / progress
+          : 0;
       return {
         progress: Math.round(progress * 100),
         remainingMinutes: Math.round(remainingSec / 60),
         estimatedEndTime:
-          progress > 0
+          progress > 0 || estimatedSeconds
             ? new Date(Date.now() + remainingSec * 1000).toISOString()
             : '',
       };

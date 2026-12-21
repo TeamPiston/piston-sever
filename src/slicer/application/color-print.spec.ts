@@ -2,6 +2,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import * as jpeg from 'jpeg-js';
 import {
   buildPainted3mf,
+  estimatedSeconds,
   hexToRgb,
   orientForPrint,
   paintCode,
@@ -10,6 +11,7 @@ import {
   projectSettingsFor,
   smoothLabels,
   TexturedMesh,
+  useBoxSlot,
 } from './color-print';
 
 /** 왼쪽 절반 회색, 오른쪽 절반 분홍인 4x2 텍스처에 삼각형 두 개(각각 한쪽 절반)를 붙인 메시. */
@@ -134,6 +136,26 @@ describe('color-print', () => {
     expect(
       JSON.parse(strFromU8(files['Metadata/project_settings.config'])),
     ).toEqual({ print_settings_id: 'x' });
+  });
+
+  it('단색 G-code의 시작 칸과 첫 도구를 고른 Box 칸으로 바꾼다', () => {
+    const gcode =
+      'G28\nBOX_PRINT_START EXTRUDER=0 HOTENDTEMP=240\nM400\nT0\nG1 X1';
+    expect(useBoxSlot(gcode, 3)).toBe(
+      'G28\nBOX_PRINT_START EXTRUDER=3 HOTENDTEMP=240\nM400\nT3\nG1 X1',
+    );
+    expect(useBoxSlot(gcode, 0)).toBe(gcode);
+    expect(() => useBoxSlot('G28', 1)).toThrow();
+  });
+
+  it('G-code 머리말의 예상 시간을 초로 읽는다', () => {
+    expect(
+      estimatedSeconds(
+        '; model printing time: 7h 50m 42s; total estimated time: 7h 53m 19s\n',
+      ),
+    ).toBe(7 * 3600 + 53 * 60 + 19);
+    expect(estimatedSeconds('; total estimated time: 32m 41s')).toBe(1961);
+    expect(estimatedSeconds('G28')).toBeNull();
   });
 
   it('GLB에서 위치·UV·인덱스와 JPEG 텍스처를 읽는다', () => {
