@@ -22,7 +22,7 @@ jobs:
           port: ${{ secrets.DEPLOY_PORT }}
           username: ${{ secrets.DEPLOY_USER }}
           password: ${{ secrets.DEPLOY_PASSWORD }}
-          # 빌드 캐시가 없으면 CuraEngine을 소스부터 빌드해 1시간 가까이 걸린다(2코어 서버).
+          # 빌드 캐시가 없으면 이미지 전체를 다시 받아 빌드해 오래 걸릴 수 있다(2코어 서버).
           command_timeout: 90m
           script: |
             set -e

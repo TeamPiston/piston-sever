@@ -1,52 +1,21 @@
 # syntax=docker/dockerfile:1
 
 ########################################
-# 1) CuraEngine 빌드 스테이지
-#    - CuraEngine 저장소는 slicer 엔진만 포함하고 있어
-#      슬라이싱에 필요한 definitions(fdmprinter.def.json 등)는
-#      Cura 본체 저장소에서 resources 디렉토리만 sparse-checkout 한다.
+# 1) QIDI Studio 스테이지
+#    - QIDI 공식 슬라이서(Ubuntu 22.04용 AppImage)를 풀어 CLI와 X-Max 4 공식 설정을 쓴다.
+#    - 릴리스: https://github.com/QIDITECH/QIDIStudio/releases
 ########################################
-FROM debian:bookworm AS cura-builder
+FROM ubuntu:22.04 AS qidi-studio
 
-RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Pipeline-Depth=0 update && apt-get install -y --no-install-recommends \
-        build-essential ninja-build git \
-        python3 python3-pip python3-venv \
-        pkg-config ca-certificates \
+ARG QIDI_STUDIO_URL=https://github.com/QIDITECH/QIDIStudio/releases/download/v2.07.02.73/QIDIStudio_v02.07.02.73_Ubuntu22.AppImage
+RUN apt-get -o Acquire::ForceIPv4=true update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-
-# CuraEngine(main)이 요구하는 conan>=2.7.0 및 cmake>=3.26 (bookworm의 apt cmake는 3.25로 너무 낮음)
-RUN pip3 install --break-system-packages --no-cache-dir "conan>=2.7.0,<3.0.0" "cmake>=3.26"
-
-# CuraEngine 릴리즈 태그 확인: https://github.com/Ultimaker/CuraEngine/tags
-ARG CURAENGINE_VERSION=5.14.0
-WORKDIR /build/CuraEngine
-
-# conan 캐시(/root/.conan2)가 이 서버의 BuildKit 드라이버에서 RUN 간에 제대로
-# 공유되지 않아, 프로필 설정부터 바이너리의 공유 라이브러리 수집까지 전부
-# 같은 RUN(=같은 마운트 수명) 안에서 끝낸다.
-RUN --mount=type=cache,target=/root/.conan2 \
-    conan config install https://github.com/ultimaker/conan-config.git \
-    && conan profile detect --force \
-    && git clone --branch "${CURAENGINE_VERSION}" --depth 1 \
-        https://github.com/Ultimaker/CuraEngine.git . \
-    && conan install . --build=missing --update \
-        -c tools.build:skip_test=True -s build_type=Release \
-        -c "tools.build:cxxflags=['-include', 'optional', '-include', 'iomanip']" \
-    && cmake --preset conan-release \
-    && cmake --build --preset conan-release \
-    && mkdir -p /cura-runtime/bin /cura-runtime/lib \
-    && BIN=$(find /build/CuraEngine -maxdepth 5 -type f -name CuraEngine | head -n1) \
-    && cp "$BIN" /cura-runtime/bin/CuraEngine \
-    && . /build/CuraEngine/build/Release/generators/conanrun.sh \
-    && ldd /cura-runtime/bin/CuraEngine \
-        | awk '{print $3}' | grep '^/' \
-        | sort -u \
-        | xargs -I{} cp -L -t /cura-runtime/lib/ {}
-
-# CuraEngine 실행에 필요한 definitions/quality 리소스
-RUN git clone --depth 1 --filter=blob:none --sparse \
-        https://github.com/Ultimaker/Cura.git /cura-resources \
-    && cd /cura-resources && git sparse-checkout set resources
+RUN curl -fsSL -o /tmp/qidi.AppImage "${QIDI_STUDIO_URL}" \
+    && chmod +x /tmp/qidi.AppImage \
+    && cd /opt && /tmp/qidi.AppImage --appimage-extract >/dev/null \
+    && mv squashfs-root qidi-studio \
+    && chmod -R a+rX qidi-studio \
+    && rm /tmp/qidi.AppImage
 
 ########################################
 # 2) NestJS 빌드 스테이지
@@ -64,31 +33,33 @@ RUN pnpm prune --prod
 ########################################
 # 3) 런타임 스테이지
 ########################################
-FROM node:20-bookworm-slim AS production
+# QIDI Studio가 Ubuntu 22.04용(libtiff5, webkit2gtk-4.0 등)이라 런타임도 22.04를 쓰고 node는 공식 이미지에서 가져온다.
+FROM ubuntu:22.04 AS production
 
+ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Pipeline-Depth=0 update && apt-get install -y --no-install-recommends \
-        openscad \
+        openscad ca-certificates \
+        libgtk-3-0 libwebkit2gtk-4.0-37 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
+        libgl1 libegl1 libtiff5 libsoup2.4-1 libdbus-1-3 libdrm2 \
+        libwayland-client0 libwayland-server0 libfontconfig1 \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node:20-bookworm-slim /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app
 
 COPY --from=node-builder /app/dist ./dist
 COPY --from=node-builder /app/node_modules ./node_modules
 COPY --from=node-builder /app/package.json ./
-COPY src/slicer/profiles ./profiles
-
-COPY --from=cura-builder /cura-runtime/bin/CuraEngine /usr/bin/CuraEngine
-COPY --from=cura-builder /cura-runtime/lib/ /usr/lib/
-COPY --from=cura-builder /cura-resources/resources /usr/share/cura-engine/resources
+COPY --from=qidi-studio /opt/qidi-studio /opt/qidi-studio
 
 RUN mkdir -p ./output \
-    && groupadd -r app && useradd -r -g app app \
+    && groupadd -r app && useradd -r -m -g app app \
     && chown -R app:app /app
 
 ENV OPENSCAD_BIN=/usr/bin/openscad
-ENV CURA_BIN=/usr/bin/CuraEngine
-ENV CURA_DEFINITIONS_PATH=/usr/share/cura-engine/resources/definitions
-ENV CURA_PROFILE_PATH=/app/profiles/qidi_max4.def.json
+ENV QIDI_STUDIO_BIN=/opt/qidi-studio/AppRun
+ENV QIDI_PROFILE_DIR="/opt/qidi-studio/resources/profiles/X 4 Series"
 ENV OUTPUT_DIR=/app/output
 ENV SCAD_GENERATOR=hardcoded
 
