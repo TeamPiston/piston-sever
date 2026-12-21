@@ -5,7 +5,7 @@ import { PrinterPort } from '../../domain/ports/printer.port';
 export class MoonrakerAdapter implements PrinterPort {
   private readonly headers: Record<string, string>;
 
-  /** apiKey는 Moonraker 자체 인증이나 중계 프로그램(relay/)이 확인하는 X-Api-Key로 보낸다. */
+  /** apiKey는 Moonraker 자체 인증용 X-Api-Key로 보낸다. */
   constructor(
     private readonly url: string,
     apiKey?: string | null,

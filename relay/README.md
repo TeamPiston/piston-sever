@@ -1,33 +1,50 @@
-# 프린터 중계 (relay)
+# 프린터 SSH 터널
 
-서버(gsmsv)와 프린터가 다른 망에 있을 때, 프린터와 **같은 와이파이의 노트북**에서 실행한다.
-서버 → Cloudflare 임시 터널 → 이 중계 → 프린터(Moonraker) 순서로 전달된다.
-중계는 `X-Api-Key`가 `RELAY_KEY`와 같은 요청만 프린터로 넘긴다. 터널 주소가 새어도 키 없이는 프린터를 조작할 수 없다.
+서버(gsmsv)와 프린터가 다른 망에 있어서, 프린터와 **같은 와이파이의 노트북**이 서버로 SSH 역방향 터널을 연다.
+학교망이 Cloudflare 임시 터널(trycloudflare)을 막아서 이 방식을 쓴다.
 
-## 준비
-
-- Node 18 이상
-- cloudflared: macOS `brew install cloudflared`, Windows `winget install --id Cloudflare.cloudflared`
-- 키 만들기: `node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"`
-
-## 실행
-
-```bash
-PRINTER_URL=http://192.168.1.112:7125 RELAY_KEY=<만든 키> node relay/relay.mjs
+```
+app 컨테이너 → 172.17.0.1:7130 (서버 docker0) ⇠ SSH ⇠ 노트북 → 프린터 192.168.1.112:7125
+                172.17.0.1:7131                                  → 프린터 192.168.1.112:80 (웹캠)
 ```
 
-Windows PowerShell에서는 아래처럼 실행한다.
+포트는 서버의 docker0 주소에만 열려서 인터넷에서는 보이지 않는다. 그래서 별도 키 없이 `MOONRAKER_URL=http://172.17.0.1:7130`을 쓴다.
 
-```powershell
-$env:PRINTER_URL="http://192.168.1.112:7125"; $env:RELAY_KEY="<만든 키>"; node relay/relay.mjs
+## 노트북 (처음 한 번)
+
+```bat
+cd %USERPROFILE%
+mkdir .ssh
+ssh-keygen -t ed25519 -f .ssh/piston_relay -N ""
+cd .ssh
+type piston_relay.pub
 ```
 
-실행하면 `터널 주소: https://xxxx.trycloudflare.com`이 출력된다. 이 주소와 키를 서버에 넣는다.
+출력된 공개키 한 줄을 서버 담당자에게 준다. 비밀키(`piston_relay`)는 주지 않는다.
 
-- **등록 프린터로 쓸 때:** `PATCH /printer/:id`에 `{ "url": "<터널 주소>", "apiKey": "<키>" }`를 보낸다.
-- **서버 기본 프린터로 쓸 때:** 서버 `.env`에 `MOONRAKER_URL=<터널 주소>`, `MOONRAKER_API_KEY=<키>`를 넣고 app 컨테이너를 다시 만든다.
+## 노트북 (매번)
 
-## 주의
+`printer-tunnel.bat`을 더블클릭하고 창을 열어 둔다. 끊기면 10초 뒤 다시 연결한다. 노트북 절전과 덮개 닫힘 절전을 끈다.
+프린터 IP가 바뀌면 bat 파일의 `PRINTER_IP`를 고친다.
 
-- 임시 터널 주소는 cloudflared를 다시 켤 때마다 바뀐다. 노트북을 재시작하면 새 주소를 위처럼 다시 넣는다. 시연 중에는 노트북 절전을 끈다.
-- 터널 주소와 키는 채팅, 문서, 스크린샷에 올리지 않는다.
+## 서버 (설정되어 있음)
+
+- `printer-relay` 계정: 셸 없음(`/usr/sbin/nologin`). `~/.ssh/authorized_keys`에 노트북 공개키를
+  `restrict,port-forwarding,permitlisten="172.17.0.1:7130",permitlisten="172.17.0.1:7131"` 옵션으로 넣는다.
+- `/etc/ssh/sshd_config.d/70-printer-relay.conf`:
+
+  ```
+  Match User printer-relay
+      GatewayPorts clientspecified
+      AllowTcpForwarding remote
+      PermitListen 172.17.0.1:7130 172.17.0.1:7131
+      PermitTTY no
+      X11Forwarding no
+      AllowAgentForwarding no
+      ForceCommand /usr/sbin/nologin
+      ClientAliveInterval 30
+      ClientAliveCountMax 3
+  ```
+
+- `.env`: `MOONRAKER_URL=http://172.17.0.1:7130`, `MOONRAKER_API_KEY=` (비움)
+- 연결 확인: `ss -ltn | grep 713` 에 172.17.0.1:7130, 7131이 보이면 노트북이 붙어 있다.
