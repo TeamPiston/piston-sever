@@ -9,6 +9,17 @@ export interface PrinterJob {
   message: string;
 }
 
+/** QIDI Box 한 칸(0부터). */
+export interface BoxSlot {
+  slot: number;
+  /** 필라멘트가 꽂혀 있는지 */
+  inserted: boolean;
+  /** PLA, PETG … */
+  material: string;
+  /** #RRGGBB */
+  color: string;
+}
+
 export interface PrinterPort {
   uploadGcode(gcode: Buffer, filename: string): Promise<void>;
   startPrint(filename: string): Promise<void>;
@@ -21,4 +32,6 @@ export interface PrinterPort {
    * Moonraker: completed | cancelled | error | klippy_shutdown | klippy_disconnect | server_exit | in_progress
    */
   getJobResult?(filename: string, since: Date): Promise<string | null>;
+  /** 다색 필라멘트 장치(QIDI Box) 칸 정보. 없거나 지원하지 않으면 구현하지 않거나 빈 배열. */
+  getBoxSlots?(): Promise<BoxSlot[]>;
 }

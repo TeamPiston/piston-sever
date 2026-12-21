@@ -1,6 +1,10 @@
 import axios from 'axios';
 import FormData from 'form-data';
-import { PrinterJob, PrinterPort } from '../../domain/ports/printer.port';
+import {
+  BoxSlot,
+  PrinterJob,
+  PrinterPort,
+} from '../../domain/ports/printer.port';
 
 export class MoonrakerAdapter implements PrinterPort {
   private readonly headers: Record<string, string>;
@@ -81,6 +85,17 @@ export class MoonrakerAdapter implements PrinterPort {
     );
   }
 
+  /** QIDI 펌웨어의 box_extras에서 첫 번째 연결된 Box의 칸 정보를 읽는다. */
+  async getBoxSlots(): Promise<BoxSlot[]> {
+    const response = await axios.get<{
+      result: { status: { box_extras?: { boxes?: QidiBox[] } } };
+    }>(`${this.url}/printer/objects/query?box_extras`, {
+      headers: this.headers,
+      timeout: 5000,
+    });
+    return boxSlotsFrom(response.data.result.status.box_extras?.boxes ?? []);
+  }
+
   async getStatus(): Promise<string> {
     try {
       const response = await axios.get<{ result?: { state?: string } }>(
@@ -92,4 +107,25 @@ export class MoonrakerAdapter implements PrinterPort {
       return 'offline';
     }
   }
+}
+
+interface QidiBox {
+  is_online: number;
+  filament_info?: {
+    index: number;
+    filament_type: string;
+    color_rgb_str?: string[];
+  }[];
+  [key: `box_inserted_${number}`]: number;
+}
+
+/** 연결된 첫 Box의 칸(0~3) 정보. box_inserted_N이 1이면 필라멘트가 꽂혀 있다. */
+export function boxSlotsFrom(boxes: QidiBox[]): BoxSlot[] {
+  const box = boxes.find((candidate) => candidate.is_online === 1);
+  return (box?.filament_info ?? []).map((info) => ({
+    slot: info.index,
+    inserted: box?.[`box_inserted_${info.index}`] === 1,
+    material: info.filament_type,
+    color: info.color_rgb_str?.[0] ?? '#FFFFFF',
+  }));
 }

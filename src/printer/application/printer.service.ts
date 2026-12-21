@@ -10,7 +10,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
-import { PrinterJob, PrinterPort } from '../domain/ports/printer.port';
+import { BoxSlot, PrinterJob, PrinterPort } from '../domain/ports/printer.port';
 import { CreatePrinterDto } from '../dto/create-printer.dto';
 import { UpdatePrinterDto } from '../dto/update-printer.dto';
 import { Printer } from '../entities/printer.entity';
@@ -135,6 +135,14 @@ export class PrinterService {
       ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
       : this.defaultAdapter();
     return adapter.getJobResult?.(filename, since);
+  }
+
+  /** printerId가 없으면 기본 프린터의 QIDI Box 칸. Box가 없거나 지원하지 않으면 빈 배열. */
+  async getBoxSlots(userId: string, printerId?: string): Promise<BoxSlot[]> {
+    const adapter: PrinterPort = printerId
+      ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
+      : this.defaultAdapter();
+    return (await adapter.getBoxSlots?.()) ?? [];
   }
 
   /** 기본 프린터 웹캠 사진 한 장. 프론트가 1~2초마다 다시 불러 실시간처럼 보여 준다. */

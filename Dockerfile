@@ -52,6 +52,8 @@ COPY --from=node-builder /app/dist ./dist
 COPY --from=node-builder /app/node_modules ./node_modules
 COPY --from=node-builder /app/package.json ./
 COPY --from=qidi-studio /opt/qidi-studio /opt/qidi-studio
+# 컬러 출력용 QIDI Studio GUI 프로젝트 설정(템플릿)
+COPY src/slicer/profiles ./profiles
 
 RUN mkdir -p ./output \
     && groupadd -r app && useradd -r -m -g app app \
@@ -60,6 +62,7 @@ RUN mkdir -p ./output \
 ENV OPENSCAD_BIN=/usr/bin/openscad
 ENV QIDI_STUDIO_BIN=/opt/qidi-studio/AppRun
 ENV QIDI_PROFILE_DIR="/opt/qidi-studio/resources/profiles/X 4 Series"
+ENV QIDI_PROJECT_TEMPLATE=/app/profiles/qidi-x-max4-project.json
 ENV OUTPUT_DIR=/app/output
 ENV SCAD_GENERATOR=hardcoded
 

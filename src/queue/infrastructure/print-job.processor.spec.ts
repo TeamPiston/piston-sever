@@ -9,7 +9,9 @@ import { PrintJobData, PrintJobProcessor } from './print-job.processor';
 
 describe('PrintJobProcessor 출력 단계', () => {
   let printTasks: { findOne: jest.Mock; update: jest.Mock };
-  let printerService: { print: jest.Mock };
+  let printerService: { print: jest.Mock; getBoxSlots: jest.Mock };
+  let slicerService: { slice: jest.Mock; sliceColor: jest.Mock };
+  let filesService: { downloadBuffer: jest.Mock };
   let processor: PrintJobProcessor;
 
   // 생성·슬라이싱이 끝나 출력만 남은 작업
@@ -38,12 +40,22 @@ describe('PrintJobProcessor 출력 단계', () => {
       findOne: jest.fn(() => Promise.resolve({ id: 1, status: 'PRINTING' })),
       update: jest.fn(() => Promise.resolve()),
     };
-    printerService = { print: jest.fn(() => Promise.resolve()) };
+    printerService = {
+      print: jest.fn(() => Promise.resolve()),
+      getBoxSlots: jest.fn(),
+    };
+    slicerService = {
+      slice: jest.fn(),
+      sliceColor: jest.fn(() => Promise.resolve('/out/1.gcode')),
+    };
+    filesService = {
+      downloadBuffer: jest.fn(() => Promise.resolve(Buffer.from('glb'))),
+    };
     processor = new PrintJobProcessor(
       {} as OpenscadService,
-      {} as SlicerService,
+      slicerService as unknown as SlicerService,
       printerService as unknown as PrinterService,
-      {} as FilesService,
+      filesService as unknown as FilesService,
       printTasks as unknown as Repository<PrintTask>,
     );
   });
@@ -78,5 +90,49 @@ describe('PrintJobProcessor 출력 단계', () => {
     await processor.onCompleted(jobAt('done'));
 
     expect(printTasks.update).not.toHaveBeenCalled();
+  });
+
+  const colorJob = () => {
+    const job = jobAt('slice');
+    job.data = {
+      ...job.data,
+      gcodePath: undefined,
+      colorSourceKey: 'meshy/7/abc.glb',
+    };
+    return job;
+  };
+
+  it('컬러 출력은 Box에 꽂힌 PLA 칸만 써서 GLB로 자른다', async () => {
+    printerService.getBoxSlots.mockResolvedValue([
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+      { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9' },
+      { slot: 2, inserted: false, material: 'PLA', color: '#000000' },
+      { slot: 3, inserted: true, material: 'PETG', color: '#FAFAFA' },
+    ]);
+
+    await processor.process(colorJob());
+
+    expect(filesService.downloadBuffer).toHaveBeenCalledWith('meshy/7/abc.glb');
+    expect(slicerService.sliceColor).toHaveBeenCalledWith(
+      Buffer.from('glb'),
+      [
+        { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+        { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9' },
+      ],
+      '1',
+      80,
+    );
+    expect(slicerService.slice).not.toHaveBeenCalled();
+  });
+
+  it('Box에 PLA가 2개 미만이면 재시도 없이 실패시킨다', async () => {
+    printerService.getBoxSlots.mockResolvedValue([
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
+    ]);
+
+    await expect(processor.process(colorJob())).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
+    expect(slicerService.sliceColor).not.toHaveBeenCalled();
   });
 });

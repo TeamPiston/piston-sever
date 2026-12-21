@@ -98,7 +98,47 @@ export class QidiStudioAdapter {
         outDir,
         stlPath,
       ];
-      this.logger.log(`QIDI Studio 실행: ${stlPath}`);
+      await this.run(bin, args, outDir, gcodePath);
+    } finally {
+      await fs.rm(outDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * 설정(프로젝트 설정)과 칠한 색이 들어 있는 3MF를 그대로 자른다. 멀티컬러 출력용.
+   */
+  async slice3mf(threeMfPath: string, gcodePath: string): Promise<void> {
+    const bin = this.configService.get<string>(
+      'QIDI_STUDIO_BIN',
+      '/opt/qidi-studio/AppRun',
+    );
+    const outDir = await fs.mkdtemp(`${gcodePath}.`);
+    try {
+      const args = [
+        '--slice',
+        '0',
+        '--arrange',
+        '1',
+        '--orient',
+        '0',
+        '--outputdir',
+        outDir,
+        threeMfPath,
+      ];
+      await this.run(bin, args, outDir, gcodePath);
+    } finally {
+      await fs.rm(outDir, { recursive: true, force: true });
+    }
+  }
+
+  private async run(
+    bin: string,
+    args: string[],
+    outDir: string,
+    gcodePath: string,
+  ): Promise<void> {
+    this.logger.log(`QIDI Studio 실행: ${args[args.length - 1]}`);
+    try {
       // GPT가 만든 SCAD가 렌더링에 몇 시간씩 걸리면 출력 큐 전체가 멈추므로 시간을 제한한다.
       await execFileAsync(bin, args, {
         timeout: 5 * 60_000,
@@ -110,8 +150,6 @@ export class QidiStudioAdapter {
       throw new Error(
         `QIDI Studio 슬라이싱 실패: ${await this.failureReason(outDir, error)}`,
       );
-    } finally {
-      await fs.rm(outDir, { recursive: true, force: true });
     }
   }
 
