@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
+import type { ArtworkLike } from '../entities/artwork-like.entity';
 import type { Artwork } from '../entities/artwork.entity';
 import { ArtworkService } from './artwork.service';
 
@@ -31,6 +32,13 @@ describe('ArtworkService', () => {
     delete: jest.Mock;
   };
   let files: { listByPrefix: jest.Mock; publicUrl: jest.Mock };
+  let likes: {
+    upsert: jest.Mock;
+    delete: jest.Mock;
+    count: jest.Mock;
+    find: jest.Mock;
+    createQueryBuilder: jest.Mock;
+  };
   let service: ArtworkService;
 
   beforeEach(() => {
@@ -53,8 +61,24 @@ describe('ArtworkService', () => {
       ),
       publicUrl: jest.fn((key: string) => `https://files/${key}`),
     };
+    const counts = [{ artworkId: '5', count: '3' }];
+    const query = {
+      select: () => query,
+      addSelect: () => query,
+      where: () => query,
+      groupBy: () => query,
+      getRawMany: () => Promise.resolve(counts),
+    };
+    likes = {
+      upsert: jest.fn(),
+      delete: jest.fn(),
+      count: jest.fn(() => Promise.resolve(4)),
+      find: jest.fn(() => Promise.resolve([{ artworkId: '5' }])),
+      createQueryBuilder: jest.fn(() => query),
+    };
     service = new ArtworkService(
       artworks as unknown as Repository<Artwork>,
+      likes as unknown as Repository<ArtworkLike>,
       files as unknown as FilesService,
     );
   });
@@ -98,8 +122,28 @@ describe('ArtworkService', () => {
       modelUrl: 'https://files/meshy/7/task-1.stl',
       glbUrl: 'https://files/meshy/7/task-1.glb',
       colored: true,
+      likeCount: 3,
+      liked: true,
       createdAt: '2026-12-22T00:00:00.000Z',
     });
+  });
+
+  it('좋아요는 여러 번 눌러도 한 번만 세고, 취소하면 지운다', async () => {
+    await expect(service.setLike('8', '5', true)).resolves.toEqual({
+      likeCount: 4,
+      liked: true,
+    });
+    expect(likes.upsert).toHaveBeenCalledWith({ artworkId: '5', userId: '8' }, [
+      'artworkId',
+      'userId',
+    ]);
+    await service.setLike('8', '5', false);
+    expect(likes.delete).toHaveBeenCalledWith({ artworkId: '5', userId: '8' });
+
+    artworks.findOne.mockResolvedValueOnce(null);
+    await expect(service.setLike('8', '6', true)).rejects.toThrow(
+      NotFoundException,
+    );
   });
 
   it('남의 작품은 내릴 수 없고, 없는 작품은 404', async () => {

@@ -5,9 +5,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { FilesService } from '../../files/application/files.service';
 import { PublishArtworkDto } from '../dto/publish-artwork.dto';
+import { ArtworkLike } from '../entities/artwork-like.entity';
 import { Artwork } from '../entities/artwork.entity';
 
 export interface ArtworkResponse {
@@ -24,6 +25,9 @@ export interface ArtworkResponse {
   glbUrl?: string;
   /** 컬러 출력 가능 여부 */
   colored: boolean;
+  likeCount: number;
+  /** 조회한 사람이 좋아요를 눌렀는지 */
+  liked: boolean;
   createdAt: string;
 }
 
@@ -35,6 +39,8 @@ export class ArtworkService {
   constructor(
     @InjectRepository(Artwork)
     private readonly artworks: Repository<Artwork>,
+    @InjectRepository(ArtworkLike)
+    private readonly likes: Repository<ArtworkLike>,
     private readonly filesService: FilesService,
   ) {}
 
@@ -74,11 +80,60 @@ export class ArtworkService {
       order: { createdAt: 'DESC' },
       take: LIST_LIMIT,
     });
-    return rows.map((row) => this.toResponse(row, userId));
+    const likes = await this.likeStats(
+      userId,
+      rows.map(({ artworkId }) => artworkId),
+    );
+    return rows.map((row) => this.toResponse(row, userId, likes));
   }
 
   async findOne(userId: string, artworkId: string): Promise<ArtworkResponse> {
-    return this.toResponse(await this.find(artworkId), userId);
+    const artwork = await this.find(artworkId);
+    return this.toResponse(
+      artwork,
+      userId,
+      await this.likeStats(userId, [artworkId]),
+    );
+  }
+
+  /** 좋아요를 누르거나(liked=true) 취소한다. 여러 번 눌러도 한 번만 센다. */
+  async setLike(
+    userId: string,
+    artworkId: string,
+    liked: boolean,
+  ): Promise<{ likeCount: number; liked: boolean }> {
+    await this.find(artworkId);
+    if (liked)
+      await this.likes.upsert({ artworkId, userId }, ['artworkId', 'userId']);
+    else await this.likes.delete({ artworkId, userId });
+    return {
+      likeCount: await this.likes.count({ where: { artworkId } }),
+      liked,
+    };
+  }
+
+  /** 작품별 좋아요 수와 조회한 사람이 누른 작품. */
+  private async likeStats(userId: string, artworkIds: string[]) {
+    if (artworkIds.length === 0) {
+      return { counts: new Map<string, number>(), mine: new Set<string>() };
+    }
+    const rows = await this.likes
+      .createQueryBuilder('like')
+      .select('like.artworkId', 'artworkId')
+      .addSelect('COUNT(*)', 'count')
+      .where({ artworkId: In(artworkIds) })
+      .groupBy('like.artworkId')
+      .getRawMany<{ artworkId: string; count: string }>();
+    const mine = await this.likes.find({
+      where: { userId, artworkId: In(artworkIds) },
+      select: { artworkId: true },
+    });
+    return {
+      counts: new Map(
+        rows.map((row) => [String(row.artworkId), Number(row.count)]),
+      ),
+      mine: new Set(mine.map(({ artworkId }) => String(artworkId))),
+    };
   }
 
   /** 내 작품의 공개를 취소한다. 모델 파일은 지우지 않는다. */
@@ -107,7 +162,11 @@ export class ArtworkService {
     return artwork;
   }
 
-  private toResponse(artwork: Artwork, viewerId: string): ArtworkResponse {
+  private toResponse(
+    artwork: Artwork,
+    viewerId: string,
+    likes: { counts: Map<string, number>; mine: Set<string> },
+  ): ArtworkResponse {
     const base = `meshy/${artwork.userId}/${artwork.meshyTaskId}`;
     const url = (ext: string) => this.filesService.publicUrl(`${base}.${ext}`);
     return {
@@ -121,6 +180,8 @@ export class ArtworkService {
       ...(artwork.hasThumbnail ? { thumbnailUrl: url('png') } : {}),
       ...(artwork.colored ? { glbUrl: url('glb') } : {}),
       colored: artwork.colored,
+      likeCount: likes.counts.get(artwork.artworkId) ?? 0,
+      liked: likes.mine.has(artwork.artworkId),
       createdAt: artwork.createdAt.toISOString(),
     };
   }

@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { ArtworkLike } from '../../artwork/entities/artwork-like.entity';
 import { Artwork } from '../../artwork/entities/artwork.entity';
 import { AuthService } from '../../auth/application/auth.service';
 import { ChatMessage } from '../../chat/entities/chat-message.entity';
@@ -73,6 +74,7 @@ describe('AccountService.deleteAccount', () => {
       `delete:${ChatMessage.name}`,
       `delete:${PrintTask.name}`,
       `delete:${Printer.name}`,
+      `delete:${ArtworkLike.name}`,
       `delete:${Artwork.name}`,
       `delete:${User.name}`,
     ]);
