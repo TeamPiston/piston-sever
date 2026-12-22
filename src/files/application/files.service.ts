@@ -177,6 +177,14 @@ export class FilesService implements OnModuleInit {
     return objects;
   }
 
+  /** 오브젝트의 공개 URL(존재 여부는 확인하지 않는다). */
+  publicUrl(key: string): string {
+    return this.buildPublicUrl(
+      this.configService.get<string>('MINIO_BUCKET', 'piston-files'),
+      key,
+    );
+  }
+
   private buildPublicUrl(bucket: string, key: string): string {
     const publicUrl = this.configService.get<string>(
       'MINIO_PUBLIC_URL',

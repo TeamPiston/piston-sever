@@ -14,6 +14,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import { Repository } from 'typeorm';
+import { ArtworkService } from '../../artwork/application/artwork.service';
 import { FilesService } from '../../files/application/files.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
@@ -42,7 +43,28 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly filesService: FilesService,
     private readonly slicerService: SlicerService,
     private readonly configService: ConfigService,
+    private readonly artworkService: ArtworkService,
   ) {}
+
+  /**
+   * 출력할 Meshy 모델 경로(확장자 제외): 본인 모델(meshyTaskId) 또는 Feed 공개 작품(artworkId).
+   * 둘 다 없으면 null(작품명으로 SCAD 생성).
+   */
+  private async modelBase(
+    userId: string,
+    { meshyTaskId, artworkId }: { meshyTaskId?: string; artworkId?: string },
+  ): Promise<string | null> {
+    if (meshyTaskId && artworkId) {
+      throw new BadRequestException(
+        'meshyTaskId와 artworkId 중 하나만 보내 주세요.',
+      );
+    }
+    if (artworkId) {
+      const model = await this.artworkService.findModel(artworkId);
+      return `meshy/${model.ownerId}/${model.meshyTaskId}`;
+    }
+    return meshyTaskId ? `meshy/${userId}/${meshyTaskId}` : null;
+  }
 
   /**
    * 마이페이지를 열지 않아도 출력 중인 작업을 프린터 상태로 주기적으로 갱신한다.
@@ -88,6 +110,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     const {
       printerId,
       meshyTaskId,
+      artworkId,
       colorMode,
       slot,
       sizeMm,
@@ -98,22 +121,19 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     const printer = printerId
       ? await this.printerService.findOneOwned(userId, printerId)
       : null;
-    // Meshy 결과는 본인 경로(meshy/{userId}/)에서만 찾으므로 남의 모델은 출력할 수 없다.
-    const sourceKey = meshyTaskId
-      ? `meshy/${userId}/${meshyTaskId}.stl`
-      : undefined;
+    // 본인 모델은 본인 경로(meshy/{userId}/)에서만 찾고, 남의 모델은 Feed에 공개된 작품만 출력할 수 있다.
+    const base = await this.modelBase(userId, { meshyTaskId, artworkId });
+    const sourceKey = base ? `${base}.stl` : undefined;
     if (sourceKey && !(await this.filesService.exists(sourceKey))) {
       throw new NotFoundException('출력할 Meshy 모델을 찾을 수 없습니다.');
     }
     // 컬러 출력은 텍스처가 있는 GLB(색 있는 Meshy 모델)로만 할 수 있다.
     const colorSourceKey =
-      colorMode === 'multi' && meshyTaskId
-        ? `meshy/${userId}/${meshyTaskId}.glb`
-        : undefined;
+      colorMode === 'multi' && base ? `${base}.glb` : undefined;
     if (colorMode === 'multi') {
       if (!colorSourceKey) {
         throw new BadRequestException(
-          '컬러 출력은 Meshy 모델(meshyTaskId)로만 할 수 있습니다.',
+          '컬러 출력은 Meshy 모델(meshyTaskId 또는 artworkId)로만 할 수 있습니다.',
         );
       }
       if (!(await this.filesService.exists(colorSourceKey))) {
@@ -216,11 +236,12 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
    */
   async colorPreview(
     userId: string,
-    meshyTaskId: string,
+    model: { meshyTaskId?: string; artworkId?: string },
     printerId?: string,
   ): Promise<{ palette: { slot: number; color: string }[]; labels: string }> {
-    const key = `meshy/${userId}/${meshyTaskId}.glb`;
-    if (!(await this.filesService.exists(key))) {
+    const base = await this.modelBase(userId, model);
+    const key = `${base}.glb`;
+    if (!base || !(await this.filesService.exists(key))) {
       throw new NotFoundException('색 정보가 있는 모델을 찾을 수 없습니다.');
     }
     const slots = await this.printerService.getColorSlots(userId, printerId);

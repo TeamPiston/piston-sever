@@ -10,6 +10,7 @@ import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
 import type { SlicerService } from '../../slicer/application/slicer.service';
+import type { ArtworkService } from '../../artwork/application/artwork.service';
 import type { PrintTask } from '../entities/print-task.entity';
 import { historyPatch, printTaskPatch, QueueService } from './queue.service';
 
@@ -35,6 +36,7 @@ describe('QueueService 출력 대상 프린터', () => {
   let filesService: { exists: jest.Mock; downloadBuffer: jest.Mock };
   let slicerService: { paintForPreview: jest.Mock };
   let service: QueueService;
+  let artworkService: { findModel: jest.Mock };
 
   beforeEach(() => {
     queue = { add: jest.fn(), getJob: jest.fn() };
@@ -62,6 +64,11 @@ describe('QueueService 출력 대상 프린터', () => {
       exists: jest.fn(() => Promise.resolve(true)),
       downloadBuffer: jest.fn(() => Promise.resolve(Buffer.from('glb'))),
     };
+    artworkService = {
+      findModel: jest.fn(() =>
+        Promise.resolve({ ownerId: '9', meshyTaskId: 'owner-task' }),
+      ),
+    };
     slicerService = {
       paintForPreview: jest.fn(() => new Uint8Array([0, 1, 1])),
     };
@@ -72,7 +79,25 @@ describe('QueueService 출력 대상 프린터', () => {
       filesService as unknown as FilesService,
       slicerService as unknown as SlicerService,
       { get: (_key: string, fallback: unknown) => fallback } as ConfigService,
+      artworkService as unknown as ArtworkService,
     );
+  });
+
+  it('Feed 공개 작품은 작성자 경로의 모델로 출력하고, meshyTaskId와 함께 보내면 400', async () => {
+    await service.createPrintTask(userId, '고양이', { artworkId: '5' });
+
+    expect(artworkService.findModel).toHaveBeenCalledWith('5');
+    expect(queue.add).toHaveBeenLastCalledWith(
+      'print-job',
+      expect.objectContaining({ sourceKey: 'meshy/9/owner-task.stl' }),
+      expect.anything(),
+    );
+    await expect(
+      service.createPrintTask(userId, '고양이', {
+        artworkId: '5',
+        meshyTaskId: 'abc-1',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 
   it('printerId가 있으면 소유를 확인하고 job과 PrintTask에 프린터를 남긴다', async () => {
@@ -221,7 +246,9 @@ describe('QueueService 출력 대상 프린터', () => {
       { slot: 3, inserted: true, material: 'PLA', color: '#000000' },
     ]);
 
-    await expect(service.colorPreview(userId, 'abc-1')).resolves.toEqual({
+    await expect(
+      service.colorPreview(userId, { meshyTaskId: 'abc-1' }),
+    ).resolves.toEqual({
       palette: [
         { slot: 0, color: '#FFFFFF' },
         { slot: 3, color: '#000000' },
@@ -235,15 +262,15 @@ describe('QueueService 출력 대상 프린터', () => {
 
   it('컬러 미리보기: 색 정보가 없으면 404, Box PLA가 2개 미만이면 400', async () => {
     filesService.exists.mockResolvedValueOnce(false);
-    await expect(service.colorPreview(userId, 'abc-1')).rejects.toThrow(
-      NotFoundException,
-    );
+    await expect(
+      service.colorPreview(userId, { meshyTaskId: 'abc-1' }),
+    ).rejects.toThrow(NotFoundException);
     printerService.getColorSlots.mockResolvedValue([
       { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
     ]);
-    await expect(service.colorPreview(userId, 'abc-1')).rejects.toThrow(
-      BadRequestException,
-    );
+    await expect(
+      service.colorPreview(userId, { meshyTaskId: 'abc-1' }),
+    ).rejects.toThrow(BadRequestException);
     expect(slicerService.paintForPreview).not.toHaveBeenCalled();
   });
 

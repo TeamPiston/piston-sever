@@ -33,6 +33,7 @@ export class PrintTasksController {
       {
         printerId: dto.printerId,
         meshyTaskId: dto.meshyTaskId,
+        artworkId: dto.artworkId,
         colorMode: dto.colorMode,
         slot: dto.slot,
         sizeMm: dto.sizeMm,
@@ -52,7 +53,7 @@ export class PrintTasksController {
   ) {
     return this.queueService.colorPreview(
       user.userId,
-      query.meshyTaskId,
+      { meshyTaskId: query.meshyTaskId, artworkId: query.artworkId },
       query.printerId,
     );
   }

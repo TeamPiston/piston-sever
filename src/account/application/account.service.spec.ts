@@ -1,4 +1,5 @@
 import { DataSource } from 'typeorm';
+import { Artwork } from '../../artwork/entities/artwork.entity';
 import { AuthService } from '../../auth/application/auth.service';
 import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
@@ -72,6 +73,7 @@ describe('AccountService.deleteAccount', () => {
       `delete:${ChatMessage.name}`,
       `delete:${PrintTask.name}`,
       `delete:${Printer.name}`,
+      `delete:${Artwork.name}`,
       `delete:${User.name}`,
     ]);
     for (const [, criteria] of manager.delete.mock.calls) {
