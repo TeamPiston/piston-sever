@@ -50,7 +50,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
    * 출력할 Meshy 모델 경로(확장자 제외): 본인 모델(meshyTaskId) 또는 Feed 공개 작품(artworkId).
    * 둘 다 없으면 null(작품명으로 SCAD 생성).
    */
-  private async modelBase(
+  async modelBase(
     userId: string,
     { meshyTaskId, artworkId }: { meshyTaskId?: string; artworkId?: string },
   ): Promise<string | null> {

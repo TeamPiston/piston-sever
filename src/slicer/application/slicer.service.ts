@@ -7,6 +7,7 @@ import { QidiStudioAdapter } from '../infrastructure/qidi-studio.adapter';
 import {
   buildPainted3mf,
   estimatedSeconds,
+  filamentGrams,
   hexToRgb,
   orientForPrint,
   paintTriangles,
@@ -133,6 +134,14 @@ export class SlicerService {
 
   /** G-code 머리말에서 슬라이서 예상 출력 시간(초)을 읽는다. */
   async estimatedSeconds(gcodePath: string): Promise<number | null> {
+    return (await this.summary(gcodePath)).estimatedSeconds;
+  }
+
+  /** G-code의 슬라이서 예상 시간(초)과 필라멘트 사용량(g). 못 읽으면 null. */
+  async summary(gcodePath: string): Promise<{
+    estimatedSeconds: number | null;
+    filamentGrams: number | null;
+  }> {
     const file = await fs.open(gcodePath, 'r');
     try {
       // QIDI Studio는 예상 시간을 파일 끝에 적으므로 앞뒤 64KB를 모두 본다.
@@ -143,10 +152,11 @@ export class SlicerService {
         const { bytesRead } = await file.read(buffer, 0, chunk, position);
         return buffer.subarray(0, bytesRead).toString('utf8');
       };
-      return (
-        estimatedSeconds(await read(Math.max(0, size - chunk))) ??
-        estimatedSeconds(await read(0))
-      );
+      const text = (await read(Math.max(0, size - chunk))) + (await read(0));
+      return {
+        estimatedSeconds: estimatedSeconds(text),
+        filamentGrams: filamentGrams(text),
+      };
     } finally {
       await file.close();
     }

@@ -6,6 +6,7 @@ import { FilesModule } from '../files/files.module';
 import { OpenscadModule } from '../openscad/openscad.module';
 import { PrinterModule } from '../printer/printer.module';
 import { SlicerModule } from '../slicer/slicer.module';
+import { PrintEstimateService } from './application/print-estimate.service';
 import { QueueService } from './application/queue.service';
 import { PrintTask } from './entities/print-task.entity';
 import {
@@ -31,7 +32,7 @@ import { QueueController } from './queue.controller';
     FilesModule,
     ArtworkModule,
   ],
-  providers: [QueueService, PrintJobProcessor],
+  providers: [QueueService, PrintJobProcessor, PrintEstimateService],
   controllers: [PrintTasksController, QueueController],
   exports: [QueueService],
 })

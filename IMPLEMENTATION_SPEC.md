@@ -176,6 +176,12 @@ interface PrintJobData {
 // GET /api/prints/current
 // Response: 200 application/json, PrintTask | null (현재 사용자의 진행 중(PRINTING)인 작업 1건, 없으면 본문 `null`)
 
+// 출력 전 예상 시간 (인증 필요, Meshy 모델만)
+// POST /api/prints/estimate { meshyTaskId | artworkId, colorMode?, sizeMm?, support?, settings?, printerId? }
+//   → { id, status: 'pending' } (같은 설정은 1시간 동안 같은 결과를 재사용, 대기 3개 이상이면 503, 분당 10회)
+// GET /api/prints/estimate/:id → { id, status: 'pending' } | { id, status: 'done', estimatedSeconds, filamentGrams } | { id, status: 'failed', message }
+//   실제 출력과 같은 설정으로 슬라이싱만 한다(단색 수십 초~수 분, 컬러는 더 걸림). 결과는 서버 메모리에만 있어 재시작하면 사라진다.
+
 // Feed 공개 작품 (인증 필요)
 // GET /api/artworks[?mine=true] → Artwork[] (최신순 최대 100개, mine=true면 내가 공개한 것만)
 // GET /api/artworks/:id → Artwork (없으면 404)
