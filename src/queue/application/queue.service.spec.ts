@@ -156,6 +156,20 @@ describe('QueueService 출력 대상 프린터', () => {
     );
   });
 
+  it('내 출력 하나를 조회하고, 없거나 남의 것이면 404', async () => {
+    const row = { id: 2, status: 'FAILED', failureReason: '노즐 막힘' };
+    printTasks.findOne.mockResolvedValueOnce(row);
+    await expect(service.getPrintTask(userId, 2)).resolves.toBe(row);
+    expect(printTasks.findOne).toHaveBeenLastCalledWith({
+      where: { id: 2, userId },
+    });
+
+    printTasks.findOne.mockResolvedValueOnce(null);
+    await expect(service.getPrintTask(userId, 2)).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
   it('끝난 출력은 처음 옵션 그대로 다시 출력하고, 출력 중이면 409', async () => {
     printTasks.findOne.mockResolvedValueOnce({ id: 1, status: 'PRINTING' });
     await expect(service.retryPrintTask(userId, 1)).rejects.toThrow(

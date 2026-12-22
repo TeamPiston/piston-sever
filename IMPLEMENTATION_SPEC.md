@@ -89,7 +89,7 @@ src/
 │   ├── infrastructure/
 │   │   └── print-job.processor.ts            # BullMQ Processor (전체 파이프라인)
 │   ├── entities/print-task.entity.ts         # PrintTask (DB 영속화)
-│   ├── print-tasks.controller.ts             # POST /api/prints, GET /api/prints/current, DELETE /api/prints/:id
+│   ├── print-tasks.controller.ts             # POST /api/prints, GET /api/prints/current, GET·DELETE /api/prints/:id
 │   └── queue.module.ts
 │
 ├── app.module.ts
@@ -156,6 +156,9 @@ interface PrintJobData {
 
 // GET /api/prints/current
 // Response: 200 application/json, PrintTask | null (현재 사용자의 진행 중(PRINTING)인 작업 1건, 없으면 본문 `null`)
+
+// GET /api/prints/:id
+// Response: 200 PrintTask (본인 소유 1건, 끝난 출력의 status·failureReason·stoppedAt 확인용), 없거나 남의 것이면 404
 
 // DELETE /api/prints/:id
 // Response: 204 No Content (본인 소유의 진행 중인 작업만 취소 가능)
