@@ -92,3 +92,35 @@ describe('PrinterService 실제 연결 상태', () => {
     expect((await broken.withLiveStatus(printer())).status).toBe('offline');
   });
 });
+
+describe('PrinterService 연결 테스트', () => {
+  const serviceWith = (create: () => { getStatus: () => Promise<string> }) =>
+    new PrinterService(
+      { create: (dto: unknown) => dto } as unknown as Repository<Printer>,
+      { create } as unknown as PrinterAdapterFactory,
+      { get: () => '' } as unknown as ConfigService,
+    );
+  const dto = {
+    name: 'p',
+    type: 'moonraker' as const,
+    url: 'http://192.0.2.1',
+  };
+
+  it('저장하지 않고 입력한 설정으로 상태를 확인한다', async () => {
+    await expect(
+      serviceWith(() => ({
+        getStatus: () => Promise.resolve('ready'),
+      })).testConnection(dto),
+    ).resolves.toEqual({ status: 'online', state: 'ready' });
+    await expect(
+      serviceWith(() => ({
+        getStatus: () => Promise.resolve('offline'),
+      })).testConnection(dto),
+    ).resolves.toEqual({ status: 'offline', state: 'offline' });
+    await expect(
+      serviceWith(() => {
+        throw new Error('지원하지 않는 프린터');
+      }).testConnection(dto),
+    ).resolves.toEqual({ status: 'offline', state: 'offline' });
+  });
+});

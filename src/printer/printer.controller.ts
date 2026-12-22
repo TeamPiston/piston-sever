@@ -4,6 +4,8 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -30,6 +32,14 @@ export class PrinterController {
     return toPrinterResponse(
       await this.printerService.register(user.userId, dto),
     );
+  }
+
+  /** 저장하기 전 연결 테스트. 프린터 주소로 실제 요청을 보내므로 따로 낮게 제한한다. */
+  @Post('test')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  testConnection(@Body() dto: CreatePrinterDto) {
+    return this.printerService.testConnection(dto);
   }
 
   @Get()
