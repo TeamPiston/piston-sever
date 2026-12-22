@@ -260,7 +260,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     };
   }
 
-  async getCurrentPrintTask(userId: string): Promise<PrintTask | null> {
+  async getCurrentPrintTask(userId: string): Promise<PrintTaskView | null> {
     const printTask = await this.printTasks.findOne({
       where: { userId, status: 'PRINTING' },
       order: { createdAt: 'DESC' },
@@ -269,26 +269,27 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** 내 출력 하나. 끝난 출력의 결과(완료·실패·취소)를 알 때 쓴다. */
-  async getPrintTask(userId: string, id: number): Promise<PrintTask> {
+  async getPrintTask(userId: string, id: number): Promise<PrintTaskView> {
     const printTask = await this.printTasks.findOne({ where: { id, userId } });
     if (!printTask) {
       throw new NotFoundException(`출력 작업 ${id}를 찾을 수 없습니다.`);
     }
     return printTask.status === 'PRINTING'
       ? this.syncWithPrinter(printTask)
-      : printTask;
+      : { ...printTask, printerReachable: null };
   }
 
   /**
    * 프린터로 보낸 작업은 프린터 상태로 진행률·남은 시간·완료 여부를 갱신한다.
    * 프린터에 닿지 않으면 마지막으로 저장된 값을 그대로 돌려준다.
    */
-  private async syncWithPrinter(printTask: PrintTask): Promise<PrintTask> {
+  private async syncWithPrinter(printTask: PrintTask): Promise<PrintTaskView> {
     const job = printTask.jobId
       ? await this.queue.getJob(printTask.jobId)
       : null;
     const data = job?.data as PrintJobData | undefined;
-    if (data?.stage !== 'done') return printTask;
+    // 아직 프린터로 보내지 않은 작업(생성·슬라이싱 중)은 연결 여부를 따지지 않는다.
+    if (data?.stage !== 'done') return { ...printTask, printerReachable: null };
 
     const filename = `${printTask.id}.gcode`;
     let patch: Partial<PrintTask> | null;
@@ -320,14 +321,14 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
       }
     } catch (error) {
       this.logger.warn(`프린터 상태 조회 실패: ${(error as Error).message}`);
-      return printTask;
+      return { ...printTask, printerReachable: false };
     }
-    if (!patch) return printTask;
+    const changes = { ...patch, syncedAt: new Date() };
     await this.printTasks.update(
       { id: printTask.id, status: 'PRINTING' },
-      patch,
+      changes,
     );
-    return { ...printTask, ...patch };
+    return { ...printTask, ...changes, printerReachable: true };
   }
 
   async cancelPrintTask(userId: string, printTaskId: number): Promise<void> {
@@ -403,6 +404,11 @@ const FINISHED = (): Partial<PrintTask> => ({
   remainingMinutes: 0,
   stoppedAt: new Date(),
 });
+
+/**
+ * 응답용 출력 작업. printerReachable: 프린터로 보낸 뒤 이번 조회에서 프린터에 닿았는지(보내기 전이거나 끝난 작업이면 null).
+ */
+export type PrintTaskView = PrintTask & { printerReachable: boolean | null };
 
 /**
  * 프린터 상태를 PrintTask 변경으로 바꾼다. 바꿀 게 없으면 null.

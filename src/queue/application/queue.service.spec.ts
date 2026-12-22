@@ -184,7 +184,10 @@ describe('QueueService 출력 대상 프린터', () => {
   it('내 출력 하나를 조회하고, 없거나 남의 것이면 404', async () => {
     const row = { id: 2, status: 'FAILED', failureReason: '노즐 막힘' };
     printTasks.findOne.mockResolvedValueOnce(row);
-    await expect(service.getPrintTask(userId, 2)).resolves.toBe(row);
+    await expect(service.getPrintTask(userId, 2)).resolves.toEqual({
+      ...row,
+      printerReachable: null,
+    });
     expect(printTasks.findOne).toHaveBeenLastCalledWith({
       where: { id: 2, userId },
     });
@@ -380,8 +383,38 @@ describe('QueueService 출력 대상 프린터', () => {
     queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
     printerService.getJob.mockRejectedValue(new Error('timeout'));
 
-    await expect(service.getCurrentPrintTask(userId)).resolves.toBe(row);
+    await expect(service.getCurrentPrintTask(userId)).resolves.toEqual({
+      ...row,
+      printerReachable: false,
+    });
     expect(printTasks.update).not.toHaveBeenCalled();
+  });
+
+  it('프린터에 닿으면 마지막 동기화 시각을 남기고 연결됨으로 돌려준다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      userId,
+      status: 'PRINTING',
+      jobId: 'j',
+    });
+    queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '1.gcode',
+      progress: 0.5,
+      printDurationSec: 100,
+      message: '',
+    });
+
+    const task = await service.getCurrentPrintTask(userId);
+
+    expect(task?.printerReachable).toBe(true);
+    expect(task?.syncedAt).toBeInstanceOf(Date);
+    const [, changes] = printTasks.update.mock.lastCall as [
+      unknown,
+      { syncedAt?: unknown },
+    ];
+    expect(changes.syncedAt).toBeInstanceOf(Date);
   });
 
   it('프린터가 다른 파일을 출력 중이면 취소해도 프린터는 멈추지 않는다', async () => {
