@@ -12,7 +12,14 @@ jest.mock('../../slicer/application/stl-normalize', () => ({
 describe('PrintEstimateService', () => {
   let slicer: { slice: jest.Mock; sliceColor: jest.Mock; summary: jest.Mock };
   let service: PrintEstimateService;
-  const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+  // 계산은 백그라운드에서 돌므로 대기 상태가 끝날 때까지 기다린다(부하가 있어도 고정 시간에 기대지 않게).
+  const settle = async (id: string) => {
+    for (let i = 0; i < 200; i++) {
+      if (service.get('7', id).status !== 'pending') return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('예상 시간 계산이 끝나지 않았습니다.');
+  };
 
   beforeEach(() => {
     slicer = {
@@ -48,7 +55,7 @@ describe('PrintEstimateService', () => {
     });
     expect(started.status).toBe('pending');
 
-    await flush();
+    await settle(started.id);
     expect(service.get('7', started.id)).toEqual({
       id: started.id,
       status: 'done',
@@ -64,7 +71,7 @@ describe('PrintEstimateService', () => {
 
   it('같은 설정은 다시 자르지 않고, 남의 계산은 볼 수 없다', async () => {
     const first = await service.start('7', { meshyTaskId: 'task-1' });
-    await flush();
+    await settle(first.id);
     const again = await service.start('7', { meshyTaskId: 'task-1' });
 
     expect(again.id).toBe(first.id);
@@ -82,7 +89,7 @@ describe('PrintEstimateService', () => {
   it('슬라이싱에 실패하면 실패 상태와 안내를 준다', async () => {
     slicer.slice.mockRejectedValueOnce(new Error('Nothing to be sliced'));
     const started = await service.start('7', { meshyTaskId: 'task-2' });
-    await flush();
+    await settle(started.id);
 
     expect(service.get('7', started.id)).toMatchObject({ status: 'failed' });
   });
