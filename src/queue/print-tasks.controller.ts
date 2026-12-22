@@ -37,6 +37,7 @@ export class PrintTasksController {
         slot: dto.slot,
         sizeMm: dto.sizeMm,
         support: dto.support,
+        settings: dto.settings,
       },
     );
     return printTask;

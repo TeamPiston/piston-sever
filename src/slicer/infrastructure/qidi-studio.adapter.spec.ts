@@ -17,18 +17,27 @@ type ExecCallback = (
 function fakeCli(
   write: (outDir: string) => Promise<void>,
   exitError?: Error,
-): { args: string[]; process: Record<string, unknown> } {
-  const seen = { args: [] as string[], process: {} };
+): {
+  args: string[];
+  process: Record<string, unknown>;
+  filament: Record<string, unknown>;
+} {
+  const seen = { args: [] as string[], process: {}, filament: {} };
   (execFile as unknown as jest.Mock).mockImplementation(
     (_bin: string, args: string[], _opts: unknown, cb: ExecCallback) => {
       seen.args = args;
       const outDir = args[args.indexOf('--outputdir') + 1];
       const processPath =
         args[args.indexOf('--load-settings') + 1].split(';')[1];
-      void fs
-        .readFile(processPath, 'utf8')
-        .then((text) => {
-          seen.process = JSON.parse(text) as Record<string, unknown>;
+      const read = async (file: string) =>
+        JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, unknown>;
+      void Promise.all([
+        read(processPath),
+        read(args[args.indexOf('--load-filaments') + 1]),
+      ])
+        .then(([process, filament]) => {
+          seen.process = process;
+          seen.filament = filament;
           return write(outDir);
         })
         .then(() => cb(exitError ?? null, '', ''));
@@ -52,6 +61,17 @@ describe('QidiStudioAdapter', () => {
       path.join(profileDir, 'process', '0.20mm Standard @X-Max 4.json'),
       JSON.stringify({ compatible_printers: ['X-Max 4 0.4 nozzle'] }),
     );
+    await fs.mkdir(path.join(profileDir, 'filament'));
+    for (const name of ['Generic PLA', 'QIDI PETG Tough']) {
+      await fs.writeFile(
+        path.join(
+          profileDir,
+          'filament',
+          `${name} @Qidi X-Max 4 0.4 nozzle.json`,
+        ),
+        JSON.stringify({ compatible_printers: ['X-Max 4 0.4 nozzle'] }),
+      );
+    }
     env = { QIDI_PROFILE_DIR: profileDir };
     adapter = new QidiStudioAdapter({
       get: (key: string, fallback?: string) => env[key] ?? fallback,
@@ -73,17 +93,11 @@ describe('QidiStudioAdapter', () => {
 
     expect(await fs.readFile(gcodePath, 'utf8')).toBe('G28');
     expect(await workFiles()).toEqual(['1.gcode']);
-    expect(seen.args).toEqual(
-      expect.arrayContaining([
-        '--load-filaments',
-        path.join(
-          profileDir,
-          'filament',
-          'Generic PLA @Qidi X-Max 4 0.4 nozzle.json',
-        ),
-        '/in/model.stl',
-      ]),
-    );
+    expect(seen.args).toContain('/in/model.stl');
+    expect(seen.filament).toMatchObject({
+      inherits: 'Generic PLA @Qidi X-Max 4 0.4 nozzle',
+      compatible_printers: ['X-Max 4 0.4 nozzle'],
+    });
     expect(seen.args[seen.args.indexOf('--load-settings') + 1]).toContain(
       path.join(profileDir, 'machine', 'Qidi X-Max 4 0.4 nozzle.json'),
     );
@@ -104,28 +118,27 @@ describe('QidiStudioAdapter', () => {
     await adapter.slice('/in/model.stl', path.join(dir, '3.gcode'));
 
     expect(seen.process).toMatchObject({ curr_bed_type: 'High Temp Plate' });
-    expect(seen.args).toContain(
-      path.join(
-        profileDir,
-        'filament',
-        'QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle.json',
-      ),
-    );
+    expect(seen.filament).toMatchObject({
+      inherits: 'QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle',
+    });
   });
 
-  it('서포트를 켜면 공정 설정에 tree 서포트를 넣는다', async () => {
+  it('공정 설정과 필라멘트 설정(필라멘트별 배열)을 덮어쓴다', async () => {
     const seen = fakeCli((outDir) =>
       fs.writeFile(path.join(outDir, 'plate_1.gcode'), 'G28'),
     );
 
     await adapter.slice('/in/model.stl', path.join(dir, '5.gcode'), {
-      support: true,
+      process: { enable_support: '1', layer_height: '0.12' },
+      filament: { nozzle_temperature: '205' },
     });
 
     expect(seen.process).toMatchObject({
       enable_support: '1',
-      support_type: 'tree(auto)',
+      layer_height: '0.12',
+      curr_bed_type: 'Textured PEI Plate',
     });
+    expect(seen.filament).toMatchObject({ nozzle_temperature: ['205'] });
   });
 
   it('모르는 판 이름은 자르기 전에 거부한다(CLI가 Cool Plate로 바꾸는 것 방지)', async () => {

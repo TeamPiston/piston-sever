@@ -4,6 +4,7 @@ import {
   Entity,
   PrimaryGeneratedColumn,
 } from 'typeorm';
+import type { PrintSettings } from '../../slicer/application/print-settings';
 
 /** 출력 요청 옵션(POST /api/prints 본문 중 artworkName 제외). */
 export interface PrintRequestOptions {
@@ -16,6 +17,8 @@ export interface PrintRequestOptions {
   sizeMm?: number;
   /** 자동 서포트 */
   support?: boolean;
+  /** 층 높이·채움·온도 등 세부 출력 설정 */
+  settings?: PrintSettings;
 }
 
 export type PrintTaskStatus = 'PRINTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';

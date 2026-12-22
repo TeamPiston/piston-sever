@@ -10,6 +10,7 @@ import { describeOpenAiError } from '../../openai/openai-error';
 import { OpenscadService } from '../../openscad/application/openscad.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
+import type { PrintSettings } from '../../slicer/application/print-settings';
 import { normalizeStl } from '../../slicer/application/stl-normalize';
 import { PrintTask } from '../entities/print-task.entity';
 
@@ -43,6 +44,8 @@ export interface PrintJobData {
   sizeMm?: number;
   /** 자동 서포트 */
   support?: boolean;
+  /** 세부 출력 설정 */
+  settings?: PrintSettings;
   /** 파이프라인의 현재 진행 단계. */
   stage: 'generate' | 'slice' | 'print' | 'printing' | 'done';
   /** 생성된 SCAD 파일 경로 (생성 단계 완료 후 설정). */
@@ -165,6 +168,7 @@ export class PrintJobProcessor extends WorkerHost {
         : await this.slicerService.slice(stlPath, String(printTaskId), {
             support: job.data.support,
             slot: job.data.slot,
+            settings: job.data.settings,
           });
       await job.updateData({ ...job.data, stage: 'print', gcodePath });
       await this.updateProgress(printTaskId, 'print');
@@ -233,6 +237,7 @@ export class PrintJobProcessor extends WorkerHost {
       String(data.printTaskId),
       data.sizeMm ?? MODEL_SIZE_MM,
       data.support,
+      data.settings,
     );
   }
 
