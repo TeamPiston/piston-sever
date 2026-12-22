@@ -65,3 +65,30 @@ describe('PrinterService 컬러 출력 칸', () => {
     ]);
   });
 });
+
+describe('PrinterService 실제 연결 상태', () => {
+  const serviceWith = (create: () => { getStatus: () => Promise<string> }) =>
+    new PrinterService(
+      {} as Repository<Printer>,
+      { create } as unknown as PrinterAdapterFactory,
+      { get: () => '' } as unknown as ConfigService,
+    );
+  const printer = () => ({ status: 'offline' }) as Printer;
+
+  it('프린터가 응답하면 online, 닿지 않거나 어댑터를 못 만들면 offline', async () => {
+    const ready = serviceWith(() => ({
+      getStatus: () => Promise.resolve('ready'),
+    }));
+    expect((await ready.withLiveStatus(printer())).status).toBe('online');
+
+    const down = serviceWith(() => ({
+      getStatus: () => Promise.resolve('offline'),
+    }));
+    expect((await down.withLiveStatus(printer())).status).toBe('offline');
+
+    const broken = serviceWith(() => {
+      throw new Error('지원하지 않는 프린터');
+    });
+    expect((await broken.withLiveStatus(printer())).status).toBe('offline');
+  });
+});
