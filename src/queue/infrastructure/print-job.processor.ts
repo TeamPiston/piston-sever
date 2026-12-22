@@ -20,7 +20,7 @@ import { PrintTask } from '../entities/print-task.entity';
 export const PRINT_PIPELINE_QUEUE = 'print-pipeline';
 
 /** Meshy 모델 기본 크기(가장 긴 변, mm). 요청에 sizeMm가 있으면 그 값을 쓴다. */
-const MODEL_SIZE_MM = 80;
+export const MODEL_SIZE_MM = 80;
 
 /**
  * 출력 파이프라인 작업(job)의 데이터 구조.

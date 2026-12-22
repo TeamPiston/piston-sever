@@ -79,11 +79,8 @@ export class PrintSettingsDto implements PrintSettings {
   bedTemp?: number;
 }
 
-export class CreatePrintTaskDto {
-  @IsString()
-  @IsNotEmpty()
-  artworkName: string;
-
+/** 출력 옵션(작품명 제외). 출력 요청과 예상 시간 계산이 같이 쓴다. */
+export class PrintOptionsDto {
   /** 출력할 등록 프린터 id. 생략하면 서버 기본 프린터로 보낸다. */
   @IsOptional()
   @Matches(/^\d+$/, { message: 'printerId는 숫자 문자열이어야 합니다.' })
@@ -132,4 +129,10 @@ export class CreatePrintTaskDto {
   @ValidateNested()
   @Type(() => PrintSettingsDto)
   settings?: PrintSettingsDto;
+}
+
+export class CreatePrintTaskDto extends PrintOptionsDto {
+  @IsString()
+  @IsNotEmpty()
+  artworkName: string;
 }

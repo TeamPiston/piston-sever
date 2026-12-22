@@ -414,6 +414,17 @@ export function useBoxSlot(gcode: string, slot: number): string {
     .replace(tool, `T${slot}`);
 }
 
+/** G-code의 "; total filament weight [g] : 457.39,269.90"(필라멘트별)을 합친 g. 없으면 null. */
+export function filamentGrams(gcode: string): number | null {
+  const match = /;\s*total filament weight \[g\]\s*:\s*([\d.,\s]+)/.exec(gcode);
+  if (!match) return null;
+  const grams = match[1]
+    .split(',')
+    .map(Number)
+    .filter((value) => Number.isFinite(value));
+  return grams.length ? grams.reduce((sum, value) => sum + value, 0) : null;
+}
+
 /** G-code 머리말의 "total estimated time: 1h 2m 3s"를 초로 바꾼다. 없으면 null. */
 export function estimatedSeconds(gcodeHead: string): number | null {
   const match = /total estimated time:\s*((?:\d+[dhms]\s*)+)/.exec(gcodeHead);

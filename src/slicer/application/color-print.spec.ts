@@ -3,6 +3,7 @@ import * as jpeg from 'jpeg-js';
 import {
   buildPainted3mf,
   estimatedSeconds,
+  filamentGrams,
   hexToRgb,
   orientForPrint,
   paintCode,
@@ -180,6 +181,14 @@ describe('color-print', () => {
     ).toBe(7 * 3600 + 53 * 60 + 19);
     expect(estimatedSeconds('; total estimated time: 32m 41s')).toBe(1961);
     expect(estimatedSeconds('G28')).toBeNull();
+  });
+
+  it('필라멘트별 사용량(g)을 합친다', () => {
+    expect(
+      filamentGrams('; total filament weight [g] : 457.39,269.90,243.63\n'),
+    ).toBeCloseTo(970.92);
+    expect(filamentGrams('; total filament weight [g] : 45.5')).toBe(45.5);
+    expect(filamentGrams('G28')).toBeNull();
   });
 
   it('GLB에서 위치·UV·인덱스와 JPEG 텍스처를 읽는다', () => {

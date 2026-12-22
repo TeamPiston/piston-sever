@@ -7,20 +7,54 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Post,
   Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { PrintEstimateService } from './application/print-estimate.service';
 import { QueueService } from './application/queue.service';
 import { ColorPreviewQueryDto } from './dto/color-preview-query.dto';
-import { CreatePrintTaskDto } from './dto/create-print-task.dto';
+import {
+  CreatePrintTaskDto,
+  PrintOptionsDto,
+} from './dto/create-print-task.dto';
 import { Throttle } from '@nestjs/throttler';
 
 @Controller('api/prints')
 export class PrintTasksController {
-  constructor(private readonly queueService: QueueService) {}
+  constructor(
+    private readonly queueService: QueueService,
+    private readonly printEstimateService: PrintEstimateService,
+  ) {}
+
+  /** 출력하기 전 예상 시간 계산을 시작한다. 결과는 GET estimate/:id로 받는다. */
+  @Post('estimate')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  estimate(
+    @CurrentUser() user: { userId: string },
+    @Body() dto: PrintOptionsDto,
+  ) {
+    return this.printEstimateService.start(user.userId, {
+      printerId: dto.printerId,
+      meshyTaskId: dto.meshyTaskId,
+      artworkId: dto.artworkId,
+      colorMode: dto.colorMode,
+      sizeMm: dto.sizeMm,
+      support: dto.support,
+      settings: dto.settings,
+    });
+  }
+
+  @Get('estimate/:id')
+  getEstimate(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.printEstimateService.get(user.userId, id);
+  }
 
   @Post()
   async create(
