@@ -41,11 +41,11 @@ export class CreatePrintTaskDto {
   @Max(3)
   slot?: number;
 
-  /** 가장 긴 변 길이(mm). Meshy 모델에만 적용, 생략하면 80. */
+  /** 가장 긴 변 길이(mm). Meshy 모델에만 적용, 생략하면 80. 상한은 X-Max 4 출력 높이(340mm). */
   @IsOptional()
   @IsInt()
   @Min(20)
-  @Max(200)
+  @Max(340)
   sizeMm?: number;
 
   /** 공중에 뜬 부분을 받치는 자동 서포트(tree). 생략하면 끔. */
