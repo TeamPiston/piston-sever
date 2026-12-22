@@ -37,7 +37,11 @@ export class PrinterController {
     @CurrentUser() user: { userId: string },
   ): Promise<PrinterResponse[]> {
     const printers = await this.printerService.findAllByUser(user.userId);
-    return printers.map(toPrinterResponse);
+    return Promise.all(
+      printers.map(async (printer) =>
+        toPrinterResponse(await this.printerService.withLiveStatus(printer)),
+      ),
+    );
   }
 
   // 프론트가 1~2초마다 다시 부르므로 전역 한도(분당 60)와 따로 센다.
@@ -63,9 +67,8 @@ export class PrinterController {
     @CurrentUser() user: { userId: string },
     @Param('id') id: string,
   ): Promise<PrinterResponse> {
-    return toPrinterResponse(
-      await this.printerService.findOneOwned(user.userId, id),
-    );
+    const printer = await this.printerService.findOneOwned(user.userId, id);
+    return toPrinterResponse(await this.printerService.withLiveStatus(printer));
   }
 
   @Patch(':id')

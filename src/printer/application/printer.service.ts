@@ -41,6 +41,18 @@ export class PrinterService {
     return this.printerRepository.find({ where: { userId } });
   }
 
+  /** 저장된 status는 등록 때 값(offline)뿐이라 조회할 때 실제로 닿는지 확인해 채운다. */
+  async withLiveStatus(printer: Printer): Promise<Printer> {
+    let state = 'offline';
+    try {
+      state = await this.adapterFactory.create(printer).getStatus();
+    } catch {
+      // 설정이 잘못돼 어댑터를 만들 수 없는 프린터는 연결 끊김으로 본다.
+    }
+    printer.status = state === 'offline' ? 'offline' : 'online';
+    return printer;
+  }
+
   async findOneOwned(userId: string, printerId: string): Promise<Printer> {
     const printer = await this.printerRepository.findOne({
       where: { printerId },
