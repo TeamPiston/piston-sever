@@ -297,7 +297,12 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
         printTask.userId,
         data.printerId,
       );
-      patch = printTaskPatch(printerJob, filename);
+      // 슬라이서 예상 시간이 있으면 그것을 기준으로 남은 시간을 계산한다.
+      patch = printTaskPatch(
+        printerJob,
+        filename,
+        printTask.estimatedSeconds ?? null,
+      );
       // 프린터가 이 파일을 떠났으면(끝난 뒤 standby 등) 프린터 기록으로 결과를 정한다.
       if (printerJob && printerJob.filename !== filename) {
         const result = await this.printerService.getJobResult(

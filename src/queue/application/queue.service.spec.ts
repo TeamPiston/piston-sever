@@ -221,7 +221,14 @@ describe('QueueService 출력 대상 프린터', () => {
 
   it('백그라운드 동기화는 출력 중인 모든 작업을 프린터 상태로 갱신한다', async () => {
     printTasks.find.mockResolvedValue([
-      { id: 1, userId, status: 'PRINTING', jobId: 'j', createdAt: new Date() },
+      {
+        id: 1,
+        userId,
+        status: 'PRINTING',
+        jobId: 'j',
+        estimatedSeconds: 7200,
+        createdAt: new Date(),
+      },
     ]);
     queue.getJob.mockResolvedValue({ data: { stage: 'done' } });
     printerService.getJob.mockResolvedValue({
@@ -236,7 +243,8 @@ describe('QueueService 출력 대상 프린터', () => {
 
     expect(printTasks.update).toHaveBeenCalledWith(
       { id: 1, status: 'PRINTING' },
-      expect.objectContaining({ progress: 50 }),
+      // 경과 시간(100초)이 아니라 슬라이서 예상 시간(2시간)의 남은 절반
+      expect.objectContaining({ progress: 50, remainingMinutes: 60 }),
     );
   });
 
