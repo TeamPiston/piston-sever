@@ -40,6 +40,22 @@ export class ArtworkController {
     return this.artworkService.publish(user.userId, dto);
   }
 
+  @Post(':id/like')
+  like(
+    @CurrentUser() user: { userId: string },
+    @Param() { id }: ArtworkIdParam,
+  ) {
+    return this.artworkService.setLike(user.userId, id, true);
+  }
+
+  @Delete(':id/like')
+  unlike(
+    @CurrentUser() user: { userId: string },
+    @Param() { id }: ArtworkIdParam,
+  ) {
+    return this.artworkService.setLike(user.userId, id, false);
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   unpublish(

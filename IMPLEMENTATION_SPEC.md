@@ -187,7 +187,8 @@ interface PrintJobData {
 // GET /api/artworks/:id → Artwork (없으면 404)
 // POST /api/artworks { meshyTaskId, title(≤100), description?(≤1000) } → Artwork (내 Meshy 모델이 없으면 404, 이미 공개했으면 409)
 // DELETE /api/artworks/:id → 204 (남의 작품이면 403, 모델 파일은 지우지 않음)
-// Artwork = { id, title, description, author(작성자 loginId), mine, meshyTaskId, modelUrl, thumbnailUrl?, glbUrl?, colored, createdAt }
+// POST /api/artworks/:id/like · DELETE /api/artworks/:id/like → { likeCount, liked } (여러 번 눌러도 한 번만 셈, 없는 작품 404)
+// Artwork = { id, title, description, author(작성자 loginId), mine, meshyTaskId, modelUrl, thumbnailUrl?, glbUrl?, colored, likeCount, liked, createdAt }
 // 출력: POST /api/prints와 GET /api/prints/color-preview에 meshyTaskId 대신 artworkId를 보내면 공개 작품(작성자 모델)으로 출력한다.
 
 // GET /api/prints/:id
