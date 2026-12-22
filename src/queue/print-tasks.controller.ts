@@ -65,6 +65,14 @@ export class PrintTasksController {
     res.json(await this.queueService.getCurrentPrintTask(user.userId));
   }
 
+  @Get(':id')
+  getOne(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.queueService.getPrintTask(user.userId, id);
+  }
+
   /** 끝난(완료·실패·취소) 출력을 처음과 같은 옵션으로 다시 출력한다. */
   @Post(':id/retry')
   async retry(

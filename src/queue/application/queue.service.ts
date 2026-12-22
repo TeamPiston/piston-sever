@@ -239,6 +239,17 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     return printTask && this.syncWithPrinter(printTask);
   }
 
+  /** 내 출력 하나. 끝난 출력의 결과(완료·실패·취소)를 알 때 쓴다. */
+  async getPrintTask(userId: string, id: number): Promise<PrintTask> {
+    const printTask = await this.printTasks.findOne({ where: { id, userId } });
+    if (!printTask) {
+      throw new NotFoundException(`출력 작업 ${id}를 찾을 수 없습니다.`);
+    }
+    return printTask.status === 'PRINTING'
+      ? this.syncWithPrinter(printTask)
+      : printTask;
+  }
+
   /**
    * 프린터로 보낸 작업은 프린터 상태로 진행률·남은 시간·완료 여부를 갱신한다.
    * 프린터에 닿지 않으면 마지막으로 저장된 값을 그대로 돌려준다.
