@@ -41,6 +41,24 @@ export class PrinterService {
     return this.printerRepository.find({ where: { userId } });
   }
 
+  /**
+   * 저장하기 전에 입력한 설정으로 프린터에 닿는지 확인한다.
+   * state는 프린터가 알려 준 상태(예: ready, printing)이고, 닿지 않으면 offline.
+   */
+  async testConnection(
+    dto: CreatePrinterDto,
+  ): Promise<{ status: 'online' | 'offline'; state: string }> {
+    let state = 'offline';
+    try {
+      state = await this.adapterFactory
+        .create(this.printerRepository.create(dto))
+        .getStatus();
+    } catch {
+      // 지원하지 않는 형식 등으로 어댑터를 만들 수 없으면 연결 끊김으로 본다.
+    }
+    return { status: state === 'offline' ? 'offline' : 'online', state };
+  }
+
   /** 저장된 status는 등록 때 값(offline)뿐이라 조회할 때 실제로 닿는지 확인해 채운다. */
   async withLiveStatus(printer: Printer): Promise<Printer> {
     let state = 'offline';
