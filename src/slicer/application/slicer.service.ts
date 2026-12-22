@@ -135,9 +135,18 @@ export class SlicerService {
   async estimatedSeconds(gcodePath: string): Promise<number | null> {
     const file = await fs.open(gcodePath, 'r');
     try {
-      const head = Buffer.alloc(64 * 1024);
-      const { bytesRead } = await file.read(head, 0, head.length, 0);
-      return estimatedSeconds(head.subarray(0, bytesRead).toString('utf8'));
+      // QIDI Studio는 예상 시간을 파일 끝에 적으므로 앞뒤 64KB를 모두 본다.
+      const { size } = await file.stat();
+      const chunk = 64 * 1024;
+      const read = async (position: number) => {
+        const buffer = Buffer.alloc(chunk);
+        const { bytesRead } = await file.read(buffer, 0, chunk, position);
+        return buffer.subarray(0, bytesRead).toString('utf8');
+      };
+      return (
+        estimatedSeconds(await read(Math.max(0, size - chunk))) ??
+        estimatedSeconds(await read(0))
+      );
     } finally {
       await file.close();
     }
