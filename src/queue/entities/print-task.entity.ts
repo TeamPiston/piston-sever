@@ -104,6 +104,10 @@ export class PrintTask {
   @Column({ name: 'estimated_seconds', type: 'int', nullable: true })
   estimatedSeconds: number | null;
 
+  /** 마지막으로 프린터 상태를 받아 온 시각. 프린터에 닿지 않으면 갱신되지 않는다. */
+  @Column({ name: 'synced_at', type: 'timestamptz', nullable: true })
+  syncedAt: Date | null;
+
   /** 처음 요청한 출력 옵션. 다시 출력할 때 그대로 쓴다. */
   @Column({ name: 'request_options', type: 'jsonb', nullable: true })
   requestOptions: PrintRequestOptions | null;
