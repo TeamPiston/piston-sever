@@ -176,6 +176,14 @@ interface PrintJobData {
 // GET /api/prints/current
 // Response: 200 application/json, PrintTask | null (현재 사용자의 진행 중(PRINTING)인 작업 1건, 없으면 본문 `null`)
 
+// Feed 공개 작품 (인증 필요)
+// GET /api/artworks[?mine=true] → Artwork[] (최신순 최대 100개, mine=true면 내가 공개한 것만)
+// GET /api/artworks/:id → Artwork (없으면 404)
+// POST /api/artworks { meshyTaskId, title(≤100), description?(≤1000) } → Artwork (내 Meshy 모델이 없으면 404, 이미 공개했으면 409)
+// DELETE /api/artworks/:id → 204 (남의 작품이면 403, 모델 파일은 지우지 않음)
+// Artwork = { id, title, description, author(작성자 loginId), mine, meshyTaskId, modelUrl, thumbnailUrl?, glbUrl?, colored, createdAt }
+// 출력: POST /api/prints와 GET /api/prints/color-preview에 meshyTaskId 대신 artworkId를 보내면 공개 작품(작성자 모델)으로 출력한다.
+
 // GET /api/prints/:id
 // Response: 200 PrintTask (본인 소유 1건, 끝난 출력의 status·failureReason·stoppedAt 확인용), 없거나 남의 것이면 404
 

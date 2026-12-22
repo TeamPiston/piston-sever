@@ -96,6 +96,11 @@ export class CreatePrintTaskDto {
   })
   meshyTaskId?: string;
 
+  /** 출력할 Feed 공개 작품 id(GET /api/artworks의 id). meshyTaskId와 함께 보낼 수 없다. */
+  @IsOptional()
+  @Matches(/^\d{1,18}$/, { message: 'artworkId는 숫자 문자열이어야 합니다.' })
+  artworkId?: string;
+
   /** multi면 Meshy 컬러 모델의 색을 프린터 Box에 꽂힌 PLA 색에 맞춰 여러 색으로 출력한다(meshyTaskId 필요). */
   @IsOptional()
   @IsIn(['single', 'multi'], {

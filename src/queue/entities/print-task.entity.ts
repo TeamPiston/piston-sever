@@ -10,6 +10,8 @@ import type { PrintSettings } from '../../slicer/application/print-settings';
 export interface PrintRequestOptions {
   printerId?: string;
   meshyTaskId?: string;
+  /** Feed 공개 작품 id. meshyTaskId 대신 다른 사람이 공개한 모델을 출력한다. */
+  artworkId?: string;
   colorMode?: 'single' | 'multi';
   /** 단색 출력에 쓸 Box 칸(0부터) */
   slot?: number;

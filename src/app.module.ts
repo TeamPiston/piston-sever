@@ -16,6 +16,7 @@ import { SlicerModule } from './slicer/slicer.module';
 import { FilesModule } from './files/files.module';
 import { MeshyModule } from './meshy/meshy.module';
 import { ThreeDModule } from './3d/3d.module';
+import { ArtworkModule } from './artwork/artwork.module';
 
 @Module({
   imports: [
@@ -55,6 +56,7 @@ import { ThreeDModule } from './3d/3d.module';
     QueueModule,
     FilesModule,
     MeshyModule,
+    ArtworkModule,
     ThreeDModule,
     ChatModule,
     AccountModule,

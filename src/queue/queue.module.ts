@@ -1,6 +1,7 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ArtworkModule } from '../artwork/artwork.module';
 import { FilesModule } from '../files/files.module';
 import { OpenscadModule } from '../openscad/openscad.module';
 import { PrinterModule } from '../printer/printer.module';
@@ -28,6 +29,7 @@ import { QueueController } from './queue.controller';
     SlicerModule,
     PrinterModule,
     FilesModule,
+    ArtworkModule,
   ],
   providers: [QueueService, PrintJobProcessor],
   controllers: [PrintTasksController, QueueController],

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { Artwork } from '../../artwork/entities/artwork.entity';
 import { AuthService } from '../../auth/application/auth.service';
 import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
@@ -44,6 +45,7 @@ export class AccountService {
       await manager.delete(ChatMessage, { userId });
       await manager.delete(PrintTask, { userId });
       await manager.delete(Printer, { userId });
+      await manager.delete(Artwork, { userId });
       await manager.delete(User, { userId });
     });
 
