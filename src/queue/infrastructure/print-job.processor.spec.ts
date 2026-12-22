@@ -124,6 +124,7 @@ describe('PrintJobProcessor 출력 단계', () => {
       '1',
       80,
       undefined,
+      undefined,
     );
     expect(printTasks.update).toHaveBeenCalledWith(1, {
       estimatedSeconds: 3600,

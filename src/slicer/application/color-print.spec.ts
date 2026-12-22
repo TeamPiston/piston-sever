@@ -13,6 +13,7 @@ import {
   TexturedMesh,
   useBoxSlot,
 } from './color-print';
+import { qidiSettings } from './print-settings';
 
 /** 왼쪽 절반 회색, 오른쪽 절반 분홍인 4x2 텍스처에 삼각형 두 개(각각 한쪽 절반)를 붙인 메시. */
 function twoColorMesh(): TexturedMesh {
@@ -116,6 +117,29 @@ describe('color-print', () => {
       '300',
       '0',
     ]);
+  });
+
+  it('세부 출력 설정을 공정 값은 그대로, 필라멘트 값은 모든 필라멘트에 넣는다', () => {
+    const settings = projectSettingsFor(
+      {
+        filament_colour: ['#111111', '#222222'],
+        nozzle_temperature: ['220', '220'],
+        layer_height: '0.2',
+        flush_volumes_matrix: ['0', '100', '100', '0'],
+      },
+      [],
+      qidiSettings(true, {
+        layerHeight: 0.12,
+        nozzleTemp: 205,
+        supportType: 'normal',
+      }),
+    );
+    expect(settings).toMatchObject({
+      layer_height: '0.12',
+      enable_support: '1',
+      support_type: 'normal(auto)',
+      nozzle_temperature: ['205', '205'],
+    });
   });
 
   it('가장 많이 쓴 색을 기본 필라멘트로 두고 나머지만 paint_color로 칠한 3MF를 만든다', () => {

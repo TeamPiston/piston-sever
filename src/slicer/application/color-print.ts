@@ -284,7 +284,13 @@ export function paintCode(filament: number): string {
 export function projectSettingsFor(
   template: Record<string, unknown>,
   boxColors: string[],
-  support = false,
+  {
+    process = {},
+    filament = {},
+  }: {
+    process?: Record<string, string>;
+    filament?: Record<string, string>;
+  } = {},
 ): Record<string, unknown> {
   const filamentCount = (template.filament_colour as unknown[]).length;
   const settings: Record<string, unknown> = { ...template };
@@ -310,9 +316,9 @@ export function projectSettingsFor(
   // 색 조합마다 GUI가 계산하는 퍼지 양 대신, 템플릿에서 가장 큰 값을 모든 교체에 써서 색이 섞이지 않게 한다.
   const matrix = (template.flush_volumes_matrix as string[]).map(Number);
   const maxFlush = String(Math.max(...matrix));
-  if (support) {
-    settings.enable_support = '1';
-    settings.support_type = 'tree(auto)';
+  Object.assign(settings, process);
+  for (const [key, value] of Object.entries(filament)) {
+    settings[key] = Array.from({ length: filamentCount }, () => value);
   }
   settings.flush_volumes_matrix = matrix.map((_, i) =>
     Math.floor(i / filamentCount) === i % filamentCount ? '0' : maxFlush,

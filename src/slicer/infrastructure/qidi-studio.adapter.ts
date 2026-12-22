@@ -40,7 +40,13 @@ export class QidiStudioAdapter {
   async slice(
     stlPath: string,
     gcodePath: string,
-    { support = false }: { support?: boolean } = {},
+    {
+      process = {},
+      filament = {},
+    }: {
+      process?: Record<string, string>;
+      filament?: Record<string, string>;
+    } = {},
   ): Promise<void> {
     const bin = this.configService.get<string>(
       'QIDI_STUDIO_BIN',
@@ -81,9 +87,29 @@ export class QidiStudioAdapter {
           inherits: processName,
           compatible_printers,
           curr_bed_type: bedType,
-          ...(support
-            ? { enable_support: '1', support_type: 'tree(auto)' }
-            : {}),
+          ...process,
+        }),
+      );
+      // 온도 같은 필라멘트 설정도 공식 필라멘트를 이어받는 설정으로 덮어쓴다(값은 필라멘트별 배열).
+      const filamentName = `${setting('QIDI_FILAMENT')} @${machine}`;
+      const official = JSON.parse(
+        await fs.readFile(
+          path.join(profileDir, 'filament', `${filamentName}.json`),
+          'utf8',
+        ),
+      ) as { compatible_printers?: string[] };
+      const filamentPath = path.join(outDir, 'filament.json');
+      await fs.writeFile(
+        filamentPath,
+        JSON.stringify({
+          type: 'filament',
+          name: 'piston filament',
+          from: 'User',
+          inherits: filamentName,
+          compatible_printers: official.compatible_printers,
+          ...Object.fromEntries(
+            Object.entries(filament).map(([key, value]) => [key, [value]]),
+          ),
         }),
       );
       const args = [
@@ -96,11 +122,7 @@ export class QidiStudioAdapter {
         '--load-settings',
         `${path.join(profileDir, 'machine', `${machine}.json`)};${processPath}`,
         '--load-filaments',
-        path.join(
-          profileDir,
-          'filament',
-          `${setting('QIDI_FILAMENT')} @${machine}.json`,
-        ),
+        filamentPath,
         '--outputdir',
         outDir,
         stlPath,

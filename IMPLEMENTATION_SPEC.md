@@ -134,6 +134,25 @@ interface PrintJobData {
 // Request
 {
   artworkName: string;
+  printerId?: string;
+  meshyTaskId?: string;
+  colorMode?: 'single' | 'multi';
+  slot?: number;      // 단색 Box 칸 0~3
+  sizeMm?: number;    // 가장 긴 변 20~340, 기본 80
+  support?: boolean;
+  settings?: {        // 생략한 값은 QIDI 0.20mm Standard·Generic PLA 기본값
+    layerHeight?: number;   // 0.08~0.32 (기본 0.2)
+    infillDensity?: number; // 0~100 % (기본 15)
+    infillPattern?: 'grid' | 'gyroid' | 'honeycomb' | 'cubic' | 'triangles' | 'line' | 'zig-zag' | 'lightning' | 'adaptivecubic' | 'tri-hexagon' | 'concentric' | '3dhoneycomb'; // 기본 grid
+    wallLoops?: number;     // 1~10 (기본 2)
+    topLayers?: number;     // 0~20 (기본 5)
+    bottomLayers?: number;  // 0~20 (기본 3)
+    supportType?: 'tree' | 'normal'; // support가 true일 때만, 기본 tree
+    brim?: 'auto' | 'none' | 'outer'; // 기본 auto
+    ironing?: boolean;      // 윗면 다림질, 기본 끔
+    nozzleTemp?: number;    // 190~240 °C (기본 220, 첫 층 포함)
+    bedTemp?: number;       // 40~80 °C (기본 55, 첫 층 포함)
+  };
 }
 
 // Response: PrintTask

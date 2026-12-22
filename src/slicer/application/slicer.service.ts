@@ -14,6 +14,7 @@ import {
   projectSettingsFor,
   useBoxSlot,
 } from './color-print';
+import { PrintSettings, qidiSettings } from './print-settings';
 
 /**
  * STL 파일을 QIDI Studio CLI로 G-code로 슬라이싱하는 서비스.
@@ -35,12 +36,20 @@ export class SlicerService {
   async slice(
     stlPath: string,
     jobId: string,
-    { support, slot = 0 }: { support?: boolean; slot?: number } = {},
+    {
+      support,
+      slot = 0,
+      settings,
+    }: { support?: boolean; slot?: number; settings?: PrintSettings } = {},
   ): Promise<string> {
     const outputDir = await this.filesService.resolveOutputDir();
     const gcodePath = path.join(outputDir, `${jobId}.gcode`);
     this.logger.log(`슬라이싱 시작: ${stlPath} → ${gcodePath}`);
-    await this.qidiStudio.slice(stlPath, gcodePath, { support });
+    await this.qidiStudio.slice(
+      stlPath,
+      gcodePath,
+      qidiSettings(support, settings),
+    );
     if (slot !== 0) {
       await fs.writeFile(
         gcodePath,
@@ -61,6 +70,7 @@ export class SlicerService {
     jobId: string,
     sizeMm: number,
     support = false,
+    settings?: PrintSettings,
   ): Promise<string> {
     const outputDir = await this.filesService.resolveOutputDir();
     const threeMfPath = path.join(outputDir, `${jobId}.3mf`);
@@ -84,7 +94,11 @@ export class SlicerService {
         mesh.indices,
         labels,
         slots.map(({ slot }) => slot + 1),
-        projectSettingsFor(template, boxColors, support),
+        projectSettingsFor(
+          template,
+          boxColors,
+          qidiSettings(support, settings),
+        ),
       ),
     );
     this.logger.log(`컬러 슬라이싱 시작: ${threeMfPath} → ${gcodePath}`);

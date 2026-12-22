@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -7,8 +8,76 @@ import {
   IsString,
   Matches,
   Max,
+  IsNumber,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import {
+  INFILL_PATTERNS,
+  PrintSettings,
+} from '../../slicer/application/print-settings';
+
+/** 세부 출력 설정. 범위는 X-Max 4 0.4mm 노즐·PLA 기준이다. */
+export class PrintSettingsDto implements PrintSettings {
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.08)
+  @Max(0.32)
+  layerHeight?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  infillDensity?: number;
+
+  @IsOptional()
+  @IsIn(INFILL_PATTERNS)
+  infillPattern?: PrintSettings['infillPattern'];
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  wallLoops?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(20)
+  topLayers?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(20)
+  bottomLayers?: number;
+
+  @IsOptional()
+  @IsIn(['tree', 'normal'])
+  supportType?: 'tree' | 'normal';
+
+  @IsOptional()
+  @IsIn(['auto', 'none', 'outer'])
+  brim?: 'auto' | 'none' | 'outer';
+
+  @IsOptional()
+  @IsBoolean()
+  ironing?: boolean;
+
+  /** PLA 권장 범위 */
+  @IsOptional()
+  @IsInt()
+  @Min(190)
+  @Max(240)
+  nozzleTemp?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(40)
+  @Max(80)
+  bedTemp?: number;
+}
 
 export class CreatePrintTaskDto {
   @IsString()
@@ -52,4 +121,10 @@ export class CreatePrintTaskDto {
   @IsOptional()
   @IsBoolean()
   support?: boolean;
+
+  /** 층 높이·채움·벽·온도 등 세부 출력 설정. 생략한 값은 QIDI 공식 설정(0.20mm Standard)을 따른다. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => PrintSettingsDto)
+  settings?: PrintSettingsDto;
 }

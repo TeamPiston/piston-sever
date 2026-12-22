@@ -85,8 +85,15 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     artworkName: string,
     options: PrintRequestOptions = {},
   ): Promise<{ printTask: PrintTask; jobId: string }> {
-    const { printerId, meshyTaskId, colorMode, slot, sizeMm, support } =
-      options;
+    const {
+      printerId,
+      meshyTaskId,
+      colorMode,
+      slot,
+      sizeMm,
+      support,
+      settings,
+    } = options;
     // 본인 프린터인지 요청 시점에 확인한다(없으면 404, 남의 것이면 403).
     const printer = printerId
       ? await this.printerService.findOneOwned(userId, printerId)
@@ -153,6 +160,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
         slot: colorMode === 'multi' ? undefined : slot,
         sizeMm,
         support,
+        settings,
         stage: 'generate',
       } satisfies PrintJobData,
       { jobId, attempts: 3, backoff: { type: 'exponential', delay: 3000 } },
