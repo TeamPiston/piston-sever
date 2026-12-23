@@ -1,3 +1,5 @@
+import { Throttle } from '@nestjs/throttler';
+import { READ_THROTTLE } from '../auth/throttle';
 import {
   Controller,
   Delete,
@@ -32,6 +34,7 @@ export class AccountController {
    * 토큰은 유효하지만 계정이 삭제된 경우 인증되지 않은 것으로 보고 401을 반환한다.
    */
   @Get('me')
+  @Throttle(READ_THROTTLE)
   async getMe(
     @CurrentUser() user: { userId: string },
   ): Promise<MyProfileResponse> {

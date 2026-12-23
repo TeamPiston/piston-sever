@@ -1,3 +1,5 @@
+import { Throttle } from '@nestjs/throttler';
+import { READ_THROTTLE } from '../auth/throttle';
 import {
   Body,
   Controller,
@@ -20,11 +22,13 @@ export class ArtworkController {
 
   /** Feed 목록. ?mine=true면 내가 공개한 작품만. */
   @Get()
+  @Throttle(READ_THROTTLE)
   list(@CurrentUser() user: { userId: string }, @Query('mine') mine?: string) {
     return this.artworkService.list(user.userId, mine === 'true');
   }
 
   @Get(':id')
+  @Throttle(READ_THROTTLE)
   findOne(
     @CurrentUser() user: { userId: string },
     @Param() { id }: ArtworkIdParam,

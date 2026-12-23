@@ -85,6 +85,8 @@ export class AuthController {
    * `RefreshTokenGuard`로 보호되며, 인증된 사용자 정보는 `@CurrentUser()`로 주입받는다.
    */
   @Post('reissue')
+  // 새로고침마다 부를 수 있어 기본보다 넉넉히, 토큰의 사용자별로 센다(UserThrottlerGuard).
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
   @UseGuards(RefreshTokenGuard)
   @HttpCode(200)
   reissue(

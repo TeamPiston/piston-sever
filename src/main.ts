@@ -23,6 +23,8 @@ async function bootstrap() {
   // 당장은 안전하지만, 운영 배포 시 실제 프런트 도메인으로 좁혀야 함.
   app.enableCors({
     origin: resolveCorsOrigin(configService.get<string>('CORS_ORIGIN')),
+    // 429 뒤 언제 다시 시도할지 프론트가 읽을 수 있게 한다.
+    exposedHeaders: ['Retry-After'],
   });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   // 배포 시 SIGTERM을 받으면 큐 워커·DB 연결을 정리하고 종료한다.
