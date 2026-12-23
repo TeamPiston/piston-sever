@@ -44,6 +44,8 @@ export interface PrintSettings {
   /** 노즐·베드 온도(°C). 첫 층에도 같은 값을 쓴다. */
   nozzleTemp?: number;
   bedTemp?: number;
+  /** 컬러 출력: 탁한 색도 같은 계열의 Box 색으로 칠한다(QIDI 설정이 아니라 칠하기에 쓴다). */
+  vividColors?: boolean;
 }
 
 /**

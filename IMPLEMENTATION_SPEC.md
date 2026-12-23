@@ -152,6 +152,7 @@ interface PrintJobData {
     ironing?: boolean;      // 윗면 다림질, 기본 끔
     nozzleTemp?: number;    // 190~240 °C (기본 220, 첫 층 포함)
     bedTemp?: number;       // 40~80 °C (기본 55, 첫 층 포함)
+    vividColors?: boolean;  // 컬러 출력: 탁한 색도 같은 계열 Box 색으로(어두운 남색→파랑, 갈색→빨강도 됨). 기본 끔
   };
 }
 
@@ -189,6 +190,7 @@ interface PrintJobData {
 // DELETE /api/artworks/:id → 204 (남의 작품이면 403, 모델 파일은 지우지 않음)
 // POST /api/artworks/:id/like · DELETE /api/artworks/:id/like → { likeCount, liked } (여러 번 눌러도 한 번만 셈, 없는 작품 404)
 // Artwork = { id, title, description, author(작성자 loginId), mine, meshyTaskId, modelUrl, thumbnailUrl?, glbUrl?, colored, likeCount, liked, createdAt }
+// GET /api/prints/color-preview?…&vividColors=true 는 settings.vividColors를 켠 출력과 같은 색으로 미리 본다.
 // 출력: POST /api/prints와 GET /api/prints/color-preview에 meshyTaskId 대신 artworkId를 보내면 공개 작품(작성자 모델)으로 출력한다.
 
 // GET /api/prints/:id

@@ -77,6 +77,10 @@ export class PrintSettingsDto implements PrintSettings {
   @Min(40)
   @Max(80)
   bedTemp?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  vividColors?: boolean;
 }
 
 /** 출력 옵션(작품명 제외). 출력 요청과 예상 시간 계산이 같이 쓴다. */

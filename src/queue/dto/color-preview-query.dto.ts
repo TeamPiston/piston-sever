@@ -1,4 +1,4 @@
-import { IsOptional, Matches } from 'class-validator';
+import { IsIn, IsOptional, Matches } from 'class-validator';
 
 export class ColorPreviewQueryDto {
   /** 미리 볼 본인 Meshy 생성 작업 id. artworkId와 둘 중 하나. */
@@ -17,4 +17,9 @@ export class ColorPreviewQueryDto {
   @IsOptional()
   @Matches(/^\d+$/, { message: 'printerId는 숫자 문자열이어야 합니다.' })
   printerId?: string;
+
+  /** 출력의 settings.vividColors와 같게 보낸다. 쿼리라 문자열이다. */
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  vividColors?: 'true' | 'false';
 }

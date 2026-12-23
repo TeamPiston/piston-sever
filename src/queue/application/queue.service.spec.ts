@@ -269,6 +269,19 @@ describe('QueueService 출력 대상 프린터', () => {
     expect(filesService.downloadBuffer).toHaveBeenCalledWith(
       'meshy/7/abc-1.glb',
     );
+
+    // 색 또렷하게는 출력과 같은 칠하기로 넘긴다.
+    await service.colorPreview(
+      userId,
+      { meshyTaskId: 'abc-1' },
+      undefined,
+      true,
+    );
+    expect(slicerService.paintForPreview).toHaveBeenLastCalledWith(
+      expect.any(Buffer),
+      expect.any(Array),
+      true,
+    );
   });
 
   it('컬러 미리보기: 색 정보가 없으면 404, Box PLA가 2개 미만이면 400', async () => {
