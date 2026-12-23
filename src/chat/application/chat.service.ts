@@ -91,6 +91,8 @@ export class ChatService {
       .andWhere('chat.chat_id < :cursor', { cursor: userRow.chatId })
       // 글 없이 사진만으로 요청한 3D 생성 기록은 AI 대화 문맥에서 뺀다.
       .andWhere("chat.message <> ''")
+      // 3D 생성·출력 시작 같은 서버 안내(jobId 있는 ASSISTANT)는 AI가 흉내 내 "만들게요"라고 답하지 않게 뺀다(#97).
+      .andWhere("NOT (chat.role = 'ASSISTANT' AND chat.job_id IS NOT NULL)")
       .orderBy('chat.chat_id', 'DESC')
       .limit(contextSize)
       .getMany();
