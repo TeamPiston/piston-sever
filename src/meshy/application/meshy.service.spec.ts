@@ -12,6 +12,7 @@ import {
   MeshyGenerationJobData,
   MeshyGenerationResult,
 } from '../infrastructure/meshy-generation.queue';
+import { MeshyPromptService } from './meshy-prompt.service';
 import { MESHY_REPLIES, MeshyService } from './meshy.service';
 
 /** SET NX/EX, GET, INCR/DECR/EXPIRE, 비교 후 삭제(eval)만 흉내 내는 인메모리 Redis. */
@@ -85,6 +86,9 @@ describe('MeshyService', () => {
       files as unknown as FilesService,
       { get: () => '2' } as unknown as ConfigService,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
+      {
+        toEnglish: (text: string) => Promise.resolve(text),
+      } as unknown as MeshyPromptService,
     );
   });
 
@@ -101,6 +105,46 @@ describe('MeshyService', () => {
       imageUrl: null,
       jobId: taskId,
     });
+  });
+
+  it('글 생성은 영어 설명으로 바꿔 Meshy에 보내고 채팅에는 원문을 남긴다', async () => {
+    const prompt = { toEnglish: jest.fn(() => Promise.resolve('a black cat')) };
+    service = new MeshyService(
+      chatMessages as unknown as Repository<ChatMessage>,
+      meshy as unknown as MeshyApiClient,
+      files as unknown as FilesService,
+      { get: () => '2' } as unknown as ConfigService,
+      queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
+      prompt as unknown as MeshyPromptService,
+    );
+
+    await service.startFromText('7', '고양이 검은색 뽑아');
+
+    expect(prompt.toEnglish).toHaveBeenCalledTimes(1);
+    expect(meshy.createTextTo3DTask).toHaveBeenCalledWith('a black cat');
+    expect(chatMessages.save).toHaveBeenCalledWith(
+      expect.objectContaining({ role: 'USER', message: '고양이 검은색 뽑아' }),
+    );
+  });
+
+  it('진행 중인 생성이 있으면 변환하지 않는다', async () => {
+    const prompt = {
+      toEnglish: jest.fn((text: string) => Promise.resolve(text)),
+    };
+    service = new MeshyService(
+      chatMessages as unknown as Repository<ChatMessage>,
+      meshy as unknown as MeshyApiClient,
+      files as unknown as FilesService,
+      { get: () => '2' } as unknown as ConfigService,
+      queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
+      prompt as unknown as MeshyPromptService,
+    );
+    redis.store.set('meshy-active:7', 'task-0');
+
+    await expect(service.startFromText('7', '컵')).rejects.toThrow(
+      ConflictException,
+    );
+    expect(prompt.toEnglish).not.toHaveBeenCalled();
   });
 
   it('요청 뒤에 시작 답변(ASSISTANT)을 같은 jobId로 남긴다', async () => {

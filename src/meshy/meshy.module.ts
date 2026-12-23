@@ -4,6 +4,8 @@ import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ChatMessage } from '../chat/entities/chat-message.entity';
 import { FilesModule } from '../files/files.module';
+import { OpenaiModule } from '../openai/openai.module';
+import { MeshyPromptService } from './application/meshy-prompt.service';
 import { MeshyService } from './application/meshy.service';
 import { MeshyApiClient } from './infrastructure/meshy-api.client';
 import { MeshyGenerationProcessor } from './infrastructure/meshy-generation.processor';
@@ -14,6 +16,7 @@ import { MeshyController } from './meshy.controller';
   imports: [
     ConfigModule,
     FilesModule,
+    OpenaiModule,
     TypeOrmModule.forFeature([ChatMessage]),
     BullModule.registerQueue({
       name: MESHY_GENERATION_QUEUE,
@@ -25,7 +28,12 @@ import { MeshyController } from './meshy.controller';
     }),
   ],
   controllers: [MeshyController],
-  providers: [MeshyApiClient, MeshyService, MeshyGenerationProcessor],
+  providers: [
+    MeshyApiClient,
+    MeshyService,
+    MeshyPromptService,
+    MeshyGenerationProcessor,
+  ],
   exports: [MeshyService],
 })
 export class MeshyModule {}
