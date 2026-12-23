@@ -18,6 +18,7 @@ import {
   MeshyModelResponse,
   MeshyService,
 } from './application/meshy.service';
+import { ImageTo3dDto } from './dto/image-to-3d.dto';
 import { TextTo3dDto } from './dto/text-to-3d.dto';
 
 const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -54,6 +55,7 @@ export class MeshyController {
   )
   imageTo3d(
     @CurrentUser() user: { userId: string },
+    @Body() dto: ImageTo3dDto,
     @UploadedFile() image?: Express.Multer.File,
   ): Promise<{ taskId: string }> {
     if (!image) {
@@ -63,6 +65,7 @@ export class MeshyController {
       user.userId,
       image.buffer,
       image.mimetype,
+      dto.prompt?.trim(),
     );
   }
 

@@ -16,7 +16,7 @@ import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 import { Repository } from 'typeorm';
-import { ChatMessage } from '../../chat/entities/chat-message.entity';
+import { ChatMessage, ChatRole } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
 import {
   MeshyApiClient,
@@ -74,6 +74,13 @@ const DAILY_WINDOW_SECONDS = 24 * 60 * 60;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** 3D 생성 시작·완료·최종 실패 때 채팅 기록에 남기는 답변. */
+export const MESHY_REPLIES = {
+  started: '3D 모델을 만들기 시작했어요. 보통 몇 분 정도 걸려요.',
+  completed: '3D 모델이 완성됐어요. 미리보기에서 확인해 보세요.',
+  failed: '3D 모델을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.',
+} as const;
+
 @Injectable()
 export class MeshyService {
   private readonly logger = new Logger(MeshyService.name);
@@ -98,18 +105,20 @@ export class MeshyService {
     const started = await this.start(userId, 'text', () =>
       this.meshyApiClient.createTextTo3DTask(prompt),
     );
-    await this.recordRequest(userId, started.taskId, prompt, null);
+    await this.recordStart(userId, started.taskId, prompt, null);
     return started;
   }
 
+  /** prompt는 색·질감 요청으로 Meshy texture_prompt에 넣는다(모양은 사진을 따른다). */
   async startFromImage(
     userId: string,
     image: Buffer,
     mimeType: string,
+    prompt = '',
   ): Promise<{ taskId: string }> {
     const imageUrl = `data:${mimeType};base64,${image.toString('base64')}`;
     const started = await this.start(userId, 'image', () =>
-      this.meshyApiClient.createImageTo3DTask(imageUrl),
+      this.meshyApiClient.createImageTo3DTask(imageUrl, prompt),
     );
     // 생성이 시작된 뒤에만 올려서, 실패한 요청의 이미지가 남지 않게 한다.
     let storedUrl: string | null = null;
@@ -122,27 +131,38 @@ export class MeshyService {
     } catch (error) {
       this.logger.warn(`3D 생성 이미지 저장 실패: ${(error as Error).message}`);
     }
-    // 이미지 생성 요청에는 문구가 없다.
-    await this.recordRequest(userId, started.taskId, '', storedUrl);
+    await this.recordStart(userId, started.taskId, prompt, storedUrl);
     return started;
   }
 
-  /**
-   * 3D 생성 요청을 채팅 기록에 남겨 새로고침해도 보이게 한다(GET /chats/messages).
-   * jobId에 Meshy 작업 id를 넣어 프론트가 화면의 요청과 저장된 기록을 맞춘다.
-   * 생성은 이미 시작·과금됐으므로 기록에 실패해도 요청은 성공으로 둔다.
-   */
-  private async recordRequest(
+  /** 사용자 요청과 시작 답변을 순서대로 남긴다. */
+  private async recordStart(
     userId: string,
     taskId: string,
     message: string,
     imageUrl: string | null,
   ): Promise<void> {
+    await this.recordChat(userId, taskId, 'USER', message, imageUrl);
+    await this.recordChat(userId, taskId, 'ASSISTANT', MESHY_REPLIES.started);
+  }
+
+  /**
+   * 3D 생성 요청·답변을 채팅 기록에 남겨 새로고침해도 보이게 한다(GET /chats/messages).
+   * jobId에 Meshy 작업 id를 넣어 프론트가 화면의 요청과 저장된 기록을 맞춘다.
+   * 생성은 이미 시작·과금됐으므로 기록에 실패해도 생성은 성공으로 둔다.
+   */
+  async recordChat(
+    userId: string,
+    taskId: string,
+    role: ChatRole,
+    message: string,
+    imageUrl: string | null = null,
+  ): Promise<void> {
     try {
       await this.chatMessages.save(
         this.chatMessages.create({
           userId,
-          role: 'USER',
+          role,
           message,
           imageUrl,
           // job_id 열은 uuid 형식만 받는다. Meshy 작업 id는 uuid지만 아니면 비워 둔다.
@@ -151,7 +171,7 @@ export class MeshyService {
       );
     } catch (error) {
       this.logger.warn(
-        `3D 생성 요청 채팅 기록 저장 실패(${taskId}): ${(error as Error).message}`,
+        `3D 생성 ${role} 채팅 기록 저장 실패(${taskId}): ${(error as Error).message}`,
       );
     }
   }
