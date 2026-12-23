@@ -13,6 +13,7 @@ import {
   StreamableFile,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import { PRINTER_READ_THROTTLE } from '../auth/throttle';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PrinterService } from './application/printer.service';
 import type { BoxSlot } from './domain/ports/printer.port';
@@ -43,6 +44,7 @@ export class PrinterController {
   }
 
   @Get()
+  @Throttle(PRINTER_READ_THROTTLE)
   async findAll(
     @CurrentUser() user: { userId: string },
   ): Promise<PrinterResponse[]> {
@@ -56,7 +58,7 @@ export class PrinterController {
 
   // 프론트가 1~2초마다 다시 부르므로 전역 한도(분당 60)와 따로 센다.
   @Get('webcam/snapshot')
-  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  @Throttle(PRINTER_READ_THROTTLE)
   @Header('Content-Type', 'image/jpeg')
   @Header('Cache-Control', 'no-store')
   async webcamSnapshot(): Promise<StreamableFile> {
@@ -65,6 +67,7 @@ export class PrinterController {
 
   /** 컬러 출력 전에 프린터 Box에 어떤 색이 꽂혀 있는지 보여준다. printerId가 없으면 기본 프린터. */
   @Get('box')
+  @Throttle(PRINTER_READ_THROTTLE)
   getBoxSlots(
     @CurrentUser() user: { userId: string },
     @Query('printerId') printerId?: string,
@@ -73,6 +76,7 @@ export class PrinterController {
   }
 
   @Get(':id')
+  @Throttle(PRINTER_READ_THROTTLE)
   async findOne(
     @CurrentUser() user: { userId: string },
     @Param('id') id: string,

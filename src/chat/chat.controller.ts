@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { READ_THROTTLE } from '../auth/throttle';
 import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ChatService } from './application/chat.service';
@@ -53,6 +54,7 @@ export class ChatController {
    * chatId 기준 커서 페이지네이션으로 채팅 히스토리를 조회한다(`GET /chats/messages`).
    */
   @Get('messages')
+  @Throttle(READ_THROTTLE)
   async getHistory(
     @CurrentUser() user: { userId: string },
     @Query() query: GetChatHistoryDto,

@@ -22,6 +22,7 @@ import {
   PrintOptionsDto,
 } from './dto/create-print-task.dto';
 import { Throttle } from '@nestjs/throttler';
+import { PRINTER_READ_THROTTLE, READ_THROTTLE } from '../auth/throttle';
 
 @Controller('api/prints')
 export class PrintTasksController {
@@ -49,6 +50,7 @@ export class PrintTasksController {
   }
 
   @Get('estimate/:id')
+  @Throttle(READ_THROTTLE)
   getEstimate(
     @CurrentUser() user: { userId: string },
     @Param('id', ParseUUIDPipe) id: string,
@@ -93,6 +95,7 @@ export class PrintTasksController {
   }
 
   @Get('current')
+  @Throttle(PRINTER_READ_THROTTLE)
   async getCurrent(
     @CurrentUser() user: { userId: string },
     @Res() res: Response,
@@ -102,6 +105,7 @@ export class PrintTasksController {
   }
 
   @Get(':id')
+  @Throttle(PRINTER_READ_THROTTLE)
   getOne(
     @CurrentUser() user: { userId: string },
     @Param('id', ParseIntPipe) id: number,

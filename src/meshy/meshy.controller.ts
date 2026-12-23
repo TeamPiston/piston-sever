@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { READ_THROTTLE } from '../auth/throttle';
 import { memoryStorage } from 'multer';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import {
@@ -70,6 +71,7 @@ export class MeshyController {
   }
 
   @Get('tasks')
+  @Throttle(READ_THROTTLE)
   listTasks(
     @CurrentUser() user: { userId: string },
   ): Promise<MeshyModelResponse[]> {
@@ -77,6 +79,7 @@ export class MeshyController {
   }
 
   @Get('tasks/:taskId')
+  @Throttle(READ_THROTTLE)
   getTask(
     @CurrentUser() user: { userId: string },
     @Param('taskId') taskId: string,
