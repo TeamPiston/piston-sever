@@ -8,9 +8,13 @@ import type { ChatAiService } from './chat-ai.service';
 import { ChatService } from './chat.service';
 
 describe('ChatService.sendMessage', () => {
+  const clauses: string[] = [];
   const queryBuilder = {
     where: () => queryBuilder,
-    andWhere: () => queryBuilder,
+    andWhere: (clause: string) => {
+      clauses.push(clause);
+      return queryBuilder;
+    },
     orderBy: () => queryBuilder,
     limit: () => queryBuilder,
     getMany: () => Promise.resolve([]),
@@ -52,6 +56,10 @@ describe('ChatService.sendMessage', () => {
       reply: '안녕하세요',
     });
     expect(repository.delete).not.toHaveBeenCalled();
+    // 서버가 남긴 생성·출력 시작 안내는 AI 문맥에서 뺀다(#97).
+    expect(clauses).toContain(
+      "NOT (chat.role = 'ASSISTANT' AND chat.job_id IS NOT NULL)",
+    );
   });
 
   it('AI가 실패하면 저장한 질문을 지우고 오류를 그대로 돌려준다', async () => {
