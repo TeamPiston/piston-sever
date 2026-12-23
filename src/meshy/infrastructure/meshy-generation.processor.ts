@@ -1,7 +1,7 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { MeshyService } from '../application/meshy.service';
+import { MESHY_REPLIES, MeshyService } from '../application/meshy.service';
 import {
   MESHY_GENERATION_QUEUE,
   MeshyGenerationJobData,
@@ -27,6 +27,12 @@ export class MeshyGenerationProcessor extends WorkerHost {
   @OnWorkerEvent('completed')
   async onCompleted(job: Job<MeshyGenerationJobData>): Promise<void> {
     await this.meshyService.releaseActiveLock(job.data.userId, job.id!);
+    await this.meshyService.recordChat(
+      job.data.userId,
+      job.id!,
+      'ASSISTANT',
+      MESHY_REPLIES.completed,
+    );
   }
 
   @OnWorkerEvent('failed')
@@ -39,5 +45,11 @@ export class MeshyGenerationProcessor extends WorkerHost {
     if (job.attemptsMade < (job.opts.attempts ?? 1)) return;
     this.logger.error(`[${job.id}] Meshy 생성 최종 실패: ${error.message}`);
     await this.meshyService.releaseActiveLock(job.data.userId, job.id!);
+    await this.meshyService.recordChat(
+      job.data.userId,
+      job.id!,
+      'ASSISTANT',
+      MESHY_REPLIES.failed,
+    );
   }
 }

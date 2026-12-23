@@ -62,10 +62,19 @@ export class MeshyApiClient {
     return this.toTaskResult(response.data);
   }
 
-  async createImageTo3DTask(imageUrl: string): Promise<string> {
+  /** texturePrompt(최대 800자)는 텍스처만 안내한다. 비어 있으면 보내지 않는다. */
+  async createImageTo3DTask(
+    imageUrl: string,
+    texturePrompt = '',
+  ): Promise<string> {
     const response = await axios.post<{ result: string }>(
       `${MESHY_BASE_URL}/openapi/v1/image-to-3d`,
-      { image_url: imageUrl, ...TEXTURE_OPTION, ...this.modelOption() },
+      {
+        image_url: imageUrl,
+        ...TEXTURE_OPTION,
+        ...this.modelOption(),
+        ...(texturePrompt ? { texture_prompt: texturePrompt } : {}),
+      },
       { headers: this.authHeaders() },
     );
     return response.data.result;

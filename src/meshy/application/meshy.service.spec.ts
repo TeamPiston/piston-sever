@@ -12,7 +12,7 @@ import {
   MeshyGenerationJobData,
   MeshyGenerationResult,
 } from '../infrastructure/meshy-generation.queue';
-import { MeshyService } from './meshy.service';
+import { MESHY_REPLIES, MeshyService } from './meshy.service';
 
 /** SET NX/EX, GET, INCR/DECR/EXPIRE, 비교 후 삭제(eval)만 흉내 내는 인메모리 Redis. */
 function fakeRedis() {
@@ -49,6 +49,7 @@ describe('MeshyService', () => {
   let queue: { client: Promise<unknown>; add: jest.Mock; getJob: jest.Mock };
   let meshy: {
     createTextTo3DTask: jest.Mock;
+    createImageTo3DTask: jest.Mock;
     getTextTo3DTask: jest.Mock;
     downloadModel: jest.Mock;
   };
@@ -66,6 +67,7 @@ describe('MeshyService', () => {
     };
     meshy = {
       createTextTo3DTask: jest.fn(() => Promise.resolve('task-1')),
+      createImageTo3DTask: jest.fn(() => Promise.resolve('task-2')),
       getTextTo3DTask: jest.fn(),
       downloadModel: jest.fn(() => Promise.resolve(Buffer.from('stl'))),
     };
@@ -99,6 +101,47 @@ describe('MeshyService', () => {
       imageUrl: null,
       jobId: taskId,
     });
+  });
+
+  it('요청 뒤에 시작 답변(ASSISTANT)을 같은 jobId로 남긴다', async () => {
+    const taskId = '01a29d58-dd5a-77b1-b8f5-e1163faf2be0';
+    meshy.createTextTo3DTask.mockResolvedValueOnce(taskId);
+
+    await service.startFromText('7', '연필꽂이');
+
+    expect(
+      chatMessages.create.mock.calls.map((call: unknown[]) => call[0]),
+    ).toEqual([
+      expect.objectContaining({ role: 'USER', jobId: taskId }),
+      {
+        userId: '7',
+        role: 'ASSISTANT',
+        message: MESHY_REPLIES.started,
+        imageUrl: null,
+        jobId: taskId,
+      },
+    ]);
+  });
+
+  it('사진과 함께 보낸 글을 texture_prompt로 넘기고 요청 기록에 남긴다', async () => {
+    await service.startFromImage(
+      '7',
+      Buffer.from('png'),
+      'image/png',
+      '빨간색',
+    );
+
+    expect(meshy.createImageTo3DTask).toHaveBeenCalledWith(
+      'data:image/png;base64,cG5n',
+      '빨간색',
+    );
+    expect(chatMessages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: 'USER',
+        message: '빨간색',
+        imageUrl: 'http://minio/model.stl',
+      }),
+    );
   });
 
   it('채팅 기록 저장에 실패해도 이미 시작한 생성은 성공으로 돌려준다', async () => {
