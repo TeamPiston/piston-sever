@@ -11,9 +11,12 @@ import {
   RequestTimeoutException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
+import { Repository } from 'typeorm';
+import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
 import {
   MeshyApiClient,
@@ -68,11 +71,16 @@ const DAILY_WINDOW_SECONDS = 24 * 60 * 60;
  * 폴링과 STL 업로드는 BullMQ 작업에서 처리한다. 사용자당 진행 중인 생성은 1개로 제한해
  * 중복 요청으로 유료 작업이 여러 번 만들어지지 않게 한다.
  */
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 @Injectable()
 export class MeshyService {
   private readonly logger = new Logger(MeshyService.name);
 
   constructor(
+    @InjectRepository(ChatMessage)
+    private readonly chatMessages: Repository<ChatMessage>,
     private readonly meshyApiClient: MeshyApiClient,
     private readonly filesService: FilesService,
     private readonly configService: ConfigService,
@@ -83,21 +91,69 @@ export class MeshyService {
     >,
   ) {}
 
-  startFromText(userId: string, prompt: string): Promise<{ taskId: string }> {
-    return this.start(userId, 'text', () =>
+  async startFromText(
+    userId: string,
+    prompt: string,
+  ): Promise<{ taskId: string }> {
+    const started = await this.start(userId, 'text', () =>
       this.meshyApiClient.createTextTo3DTask(prompt),
     );
+    await this.recordRequest(userId, started.taskId, prompt, null);
+    return started;
   }
 
-  startFromImage(
+  async startFromImage(
     userId: string,
     image: Buffer,
     mimeType: string,
   ): Promise<{ taskId: string }> {
     const imageUrl = `data:${mimeType};base64,${image.toString('base64')}`;
-    return this.start(userId, 'image', () =>
+    const started = await this.start(userId, 'image', () =>
       this.meshyApiClient.createImageTo3DTask(imageUrl),
     );
+    // 생성이 시작된 뒤에만 올려서, 실패한 요청의 이미지가 남지 않게 한다.
+    let storedUrl: string | null = null;
+    try {
+      storedUrl = await this.filesService.uploadBuffer(
+        `chat/${userId}/${randomUUID()}.${mimeType.split('/')[1] ?? 'bin'}`,
+        image,
+        mimeType,
+      );
+    } catch (error) {
+      this.logger.warn(`3D 생성 이미지 저장 실패: ${(error as Error).message}`);
+    }
+    // 이미지 생성 요청에는 문구가 없다.
+    await this.recordRequest(userId, started.taskId, '', storedUrl);
+    return started;
+  }
+
+  /**
+   * 3D 생성 요청을 채팅 기록에 남겨 새로고침해도 보이게 한다(GET /chats/messages).
+   * jobId에 Meshy 작업 id를 넣어 프론트가 화면의 요청과 저장된 기록을 맞춘다.
+   * 생성은 이미 시작·과금됐으므로 기록에 실패해도 요청은 성공으로 둔다.
+   */
+  private async recordRequest(
+    userId: string,
+    taskId: string,
+    message: string,
+    imageUrl: string | null,
+  ): Promise<void> {
+    try {
+      await this.chatMessages.save(
+        this.chatMessages.create({
+          userId,
+          role: 'USER',
+          message,
+          imageUrl,
+          // job_id 열은 uuid 형식만 받는다. Meshy 작업 id는 uuid지만 아니면 비워 둔다.
+          jobId: UUID_PATTERN.test(taskId) ? taskId : null,
+        }),
+      );
+    } catch (error) {
+      this.logger.warn(
+        `3D 생성 요청 채팅 기록 저장 실패(${taskId}): ${(error as Error).message}`,
+      );
+    }
   }
 
   /**

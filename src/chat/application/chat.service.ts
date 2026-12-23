@@ -89,6 +89,8 @@ export class ChatService {
       .createQueryBuilder('chat')
       .where('chat.user_id = :userId', { userId })
       .andWhere('chat.chat_id < :cursor', { cursor: userRow.chatId })
+      // 이미지로 요청한 3D 생성 기록은 문구가 없어 AI 대화 문맥에서 뺀다.
+      .andWhere("chat.message <> ''")
       .orderBy('chat.chat_id', 'DESC')
       .limit(contextSize)
       .getMany();

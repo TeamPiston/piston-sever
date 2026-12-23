@@ -1,6 +1,8 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
+import { Repository } from 'typeorm';
+import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
 import {
   MeshyApiClient,
@@ -53,6 +55,8 @@ describe('MeshyService', () => {
   let files: { uploadBuffer: jest.Mock; listByPrefix: jest.Mock };
   let service: MeshyService;
 
+  let chatMessages: { create: jest.Mock; save: jest.Mock };
+
   beforeEach(() => {
     redis = fakeRedis();
     queue = {
@@ -69,11 +73,43 @@ describe('MeshyService', () => {
       uploadBuffer: jest.fn(() => Promise.resolve('http://minio/model.stl')),
       listByPrefix: jest.fn(() => Promise.resolve([])),
     };
+    chatMessages = {
+      create: jest.fn((row: unknown) => row),
+      save: jest.fn(() => Promise.resolve()),
+    };
     service = new MeshyService(
+      chatMessages as unknown as Repository<ChatMessage>,
       meshy as unknown as MeshyApiClient,
       files as unknown as FilesService,
       { get: () => '2' } as unknown as ConfigService,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
+    );
+  });
+
+  it('3D 생성 요청을 채팅 기록에 남기고, uuid인 Meshy 작업 id를 jobId로 넣는다', async () => {
+    const taskId = '01a29d58-dd5a-77b1-b8f5-e1163faf2be0';
+    meshy.createTextTo3DTask.mockResolvedValueOnce(taskId);
+
+    await service.startFromText('7', '연필꽂이');
+
+    expect(chatMessages.save).toHaveBeenCalledWith({
+      userId: '7',
+      role: 'USER',
+      message: '연필꽂이',
+      imageUrl: null,
+      jobId: taskId,
+    });
+  });
+
+  it('채팅 기록 저장에 실패해도 이미 시작한 생성은 성공으로 돌려준다', async () => {
+    chatMessages.save.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(service.startFromText('7', '컵')).resolves.toEqual({
+      taskId: 'task-1',
+    });
+    // uuid가 아닌 작업 id는 job_id(uuid 열)에 넣지 않는다.
+    expect(chatMessages.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ jobId: null }),
     );
   });
 

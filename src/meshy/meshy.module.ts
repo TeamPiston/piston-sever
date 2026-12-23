@@ -1,6 +1,8 @@
 import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ChatMessage } from '../chat/entities/chat-message.entity';
 import { FilesModule } from '../files/files.module';
 import { MeshyService } from './application/meshy.service';
 import { MeshyApiClient } from './infrastructure/meshy-api.client';
@@ -12,6 +14,7 @@ import { MeshyController } from './meshy.controller';
   imports: [
     ConfigModule,
     FilesModule,
+    TypeOrmModule.forFeature([ChatMessage]),
     BullModule.registerQueue({
       name: MESHY_GENERATION_QUEUE,
       // 상태 조회(GET /meshy/tasks/:taskId)를 위해 결과를 하루 보관한다.
