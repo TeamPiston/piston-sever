@@ -81,7 +81,7 @@ export class SlicerService {
       path.resolve('src/slicer/profiles/qidi-x-max4-project.json'),
     );
 
-    const { mesh, labels } = this.paint(glb, slots);
+    const { mesh, labels } = this.paint(glb, slots, settings?.vividColors);
     const template = JSON.parse(
       await fs.readFile(templatePath, 'utf8'),
     ) as Record<string, unknown>;
@@ -119,17 +119,25 @@ export class SlicerService {
   paintForPreview(
     glb: Buffer,
     slots: { slot: number; color: string }[],
+    vividColors = false,
   ): Uint8Array {
-    return this.paint(glb, slots).labels;
+    return this.paint(glb, slots, vividColors).labels;
   }
 
-  private paint(glb: Buffer, slots: { slot: number; color: string }[]) {
+  private paint(
+    glb: Buffer,
+    slots: { slot: number; color: string }[],
+    vividColors = false,
+  ) {
     const mesh = parseGlb(glb);
     const palette = slots.map(({ slot, color }) => ({
       slot,
       rgb: hexToRgb(color),
     }));
-    return { mesh, labels: paintTriangles(mesh, palette) };
+    return {
+      mesh,
+      labels: paintTriangles(mesh, palette, undefined, vividColors),
+    };
   }
 
   /** G-code 머리말에서 슬라이서 예상 출력 시간(초)을 읽는다. */

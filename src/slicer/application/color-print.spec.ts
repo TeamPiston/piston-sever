@@ -17,11 +17,14 @@ import {
 import { qidiSettings } from './print-settings';
 
 /** 왼쪽 절반 회색, 오른쪽 절반 분홍인 4x2 텍스처에 삼각형 두 개(각각 한쪽 절반)를 붙인 메시. */
-function twoColorMesh(): TexturedMesh {
+function twoColorMesh(
+  left = [150, 150, 150],
+  right = [240, 160, 180],
+): TexturedMesh {
   const data = new Uint8Array(4 * 2 * 4);
   for (let y = 0; y < 2; y++) {
     for (let x = 0; x < 4; x++) {
-      const [r, g, b] = x < 2 ? [150, 150, 150] : [240, 160, 180];
+      const [r, g, b] = x < 2 ? left : right;
       data.set([r, g, b, 255], (y * 4 + x) * 4);
     }
   }
@@ -49,6 +52,17 @@ describe('color-print', () => {
     expect(Array.from(paintTriangles(twoColorMesh(), PALETTE, 0))).toEqual([
       0, 1,
     ]);
+  });
+
+  it('색 또렷하게를 켜면 어두운 남색·적갈색을 회색·검정이 아니라 Box의 파랑·빨강으로 칠한다', () => {
+    // 실제 Box 색(회색, 빨강, 파랑, 검정)과 Meshy 스파이더맨 텍스처의 다리·그림자 색
+    const box = ['#898F8B', '#FF362D', '#1714B0', '#060606'].map(
+      (hex, slot) => ({ slot, rgb: hexToRgb(hex) }),
+    );
+    const mesh = twoColorMesh([48, 80, 96], [96, 40, 36]);
+    expect(Array.from(paintTriangles(mesh, box, 0, true))).toEqual([2, 1]);
+    // 기본은 가장 가까운 색(회색·검정)
+    expect(Array.from(paintTriangles(mesh, box, 0))).toEqual([0, 3]);
   });
 
   it('작은 얼룩은 이웃 다수결로 정리한다', () => {

@@ -17,6 +17,11 @@ export interface ColorSlot {
 
 const GLB_MAGIC = 0x46546c67;
 const CHROMA_WEIGHT = 4;
+/** 이 채도(Lab C) 이상인 텍스처 색은 색조가 비슷한 유채색 필라멘트 중에서 고른다. */
+const HUE_FIRST_CHROMA = 12;
+/** 유채색 필라멘트로 보는 채도와, 같은 색 계열로 보는 색조 차이(도). */
+const VIVID_CHROMA = 20;
+const HUE_WINDOW = (75 * Math.PI) / 180;
 const CHUNK_JSON = 0x4e4f534a;
 const CHUNK_BIN = 0x004e4942;
 
@@ -128,6 +133,15 @@ function toLab([r, g, b]: [number, number, number]): [number, number, number] {
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 
+/** 두 Lab 색의 색조 각도 차이(라디안, 0~π). */
+function hueGap(
+  [, a1, b1]: [number, number, number],
+  [, a2, b2]: [number, number, number],
+): number {
+  const gap = Math.abs(Math.atan2(b1, a1) - Math.atan2(b2, a2));
+  return gap > Math.PI ? 2 * Math.PI - gap : gap;
+}
+
 /**
  * 삼각형마다 텍스처 색(UV 중심)을 읽어 가장 가까운 칸 색의 번호(palette 인덱스)를 붙인다.
  * 작은 얼룩은 이웃 삼각형 다수결로 정리해 색 교체·출력 불가능한 점을 줄인다.
@@ -136,9 +150,14 @@ export function paintTriangles(
   mesh: TexturedMesh,
   palette: ColorSlot[],
   smoothingPasses = 2,
+  vividColors = false,
 ): Uint8Array {
   if (palette.length === 0) throw new Error('칠할 색이 없습니다.');
   const labs = palette.map(({ rgb }) => toLab(rgb));
+  const all = labs.map((_, index) => index);
+  const vivid = all.filter(
+    (index) => Math.hypot(labs[index][1], labs[index][2]) >= VIVID_CHROMA,
+  );
   const { uvs, indices, texture } = mesh;
   const triangles = indices.length / 3;
   const labels = new Uint8Array(triangles);
@@ -173,7 +192,14 @@ export function paintTriangles(
       ]);
       let bestDistance = Infinity;
       best = 0;
-      labs.forEach((candidate, index) => {
+      // 색 또렷하게(vividColors): 어두운 남색처럼 채도가 낮아도 색이 있는 곳은 같은 계열 Box 색으로 칠한다.
+      // 갈색도 빨강으로 가므로 기본은 끈다(사용자가 미리보기를 보고 고른다).
+      const sameHue =
+        vividColors && Math.hypot(lab[1], lab[2]) >= HUE_FIRST_CHROMA
+          ? vivid.filter((index) => hueGap(lab, labs[index]) <= HUE_WINDOW)
+          : [];
+      for (const index of sameHue.length ? sameHue : all) {
+        const candidate = labs[index];
         // 색조(a·b) 차이를 밝기보다 크게 봐서, 그림자 진 회색이 분홍 같은 유채색으로 가지 않게 한다.
         const d =
           (lab[0] - candidate[0]) ** 2 +
@@ -183,7 +209,7 @@ export function paintTriangles(
           bestDistance = d;
           best = index;
         }
-      });
+      }
       cache.set(key, best);
     }
     labels[t] = best;

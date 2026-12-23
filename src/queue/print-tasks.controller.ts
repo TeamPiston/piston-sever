@@ -91,6 +91,7 @@ export class PrintTasksController {
       user.userId,
       { meshyTaskId: query.meshyTaskId, artworkId: query.artworkId },
       query.printerId,
+      query.vividColors === 'true',
     );
   }
 

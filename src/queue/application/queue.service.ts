@@ -238,6 +238,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     userId: string,
     model: { meshyTaskId?: string; artworkId?: string },
     printerId?: string,
+    vividColors = false,
   ): Promise<{ palette: { slot: number; color: string }[]; labels: string }> {
     const base = await this.modelBase(userId, model);
     const key = `${base}.glb`;
@@ -253,6 +254,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     const labels = this.slicerService.paintForPreview(
       await this.filesService.downloadBuffer(key),
       slots,
+      vividColors,
     );
     return {
       palette: slots.map(({ slot, color }) => ({ slot, color })),
