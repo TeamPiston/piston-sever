@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -35,6 +36,7 @@ const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 const ACCESS_TOKEN_EXPIRES_IN = '15m';
 const REFRESH_TOKEN_EXPIRES_IN = '7d';
 const BCRYPT_SALT_ROUNDS = 10;
+const NO_ACCOUNT_MESSAGE = '입력한 이메일로 가입된 계정이 없습니다.';
 
 /**
  * 회원가입, 로그인, 아이디/비밀번호 찾기 및 JWT 발급/재발급/폐기를 담당하는 인증 서비스.
@@ -117,13 +119,13 @@ export class AuthService {
   }
 
   /**
-   * 이메일로 가입된 계정이 있으면 아이디를 메일로 안내한다.
-   * 가입 여부가 드러나지 않도록 계정이 없어도 정상 종료하고, 메일은 응답을 기다리지 않고 보낸다.
+   * 이메일로 가입된 계정의 아이디를 메일로 안내한다. 메일은 응답을 기다리지 않고 보낸다.
+   * 계정이 없으면(탈퇴 포함) `NotFoundException`을 던진다.
    */
   async findId(rawEmail: string): Promise<void> {
     const email = normalizeEmail(rawEmail);
     const user = await this.userService.findByEmail(email);
-    if (!user) return;
+    if (!user) throw new NotFoundException(NO_ACCOUNT_MESSAGE);
 
     this.sendInBackground('아이디 찾기', () =>
       this.mailService.sendIdRecovery(email, user.loginId),
@@ -133,12 +135,12 @@ export class AuthService {
   /**
    * 이메일로 가입된 계정이 있으면 일회용 비밀번호 재설정 토큰을 발급해 메일로 보낸다.
    * 기존 비밀번호는 바꾸지 않으며, 새 요청이 오면 이전 토큰은 무효가 된다.
-   * 가입 여부가 드러나지 않도록 계정이 없어도 정상 종료한다.
+   * 계정이 없으면(탈퇴 포함) `NotFoundException`을 던진다.
    */
   async findPassword(rawEmail: string): Promise<void> {
     const email = normalizeEmail(rawEmail);
     const user = await this.userService.findByEmail(email);
-    if (!user) return;
+    if (!user) throw new NotFoundException(NO_ACCOUNT_MESSAGE);
 
     const token = randomBytes(24).toString('base64url');
     const tokenHash = hashResetToken(token);
