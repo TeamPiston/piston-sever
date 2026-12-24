@@ -50,7 +50,7 @@ export class AuthController {
 
   /**
    * 가입된 이메일이면 아이디를 메일로 안내한다(`POST /find-id`, 1분당 3회 제한).
-   * 가입 여부와 관계없이 항상 204를 반환한다.
+   * 가입된 계정이 없으면 404를 반환한다.
    */
   @Post('find-id')
   @Throttle({ default: { limit: 3, ttl: 60000 } })
@@ -61,7 +61,7 @@ export class AuthController {
 
   /**
    * 가입된 이메일이면 비밀번호 재설정 코드를 메일로 보낸다(`POST /find-password`, 1분당 3회 제한).
-   * 기존 비밀번호는 바뀌지 않으며, 가입 여부와 관계없이 항상 204를 반환한다.
+   * 기존 비밀번호는 바뀌지 않으며, 가입된 계정이 없으면 404를 반환한다.
    */
   @Post('find-password')
   @Throttle({ default: { limit: 3, ttl: 60000 } })

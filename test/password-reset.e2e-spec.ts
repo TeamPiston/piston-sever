@@ -36,7 +36,7 @@ function extractToken(text: string): string {
   return match[1];
 }
 
-describe('비밀번호 재설정·가입 여부 비노출 (e2e)', () => {
+describe('아이디 찾기·비밀번호 재설정 (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
 
@@ -60,10 +60,10 @@ describe('비밀번호 재설정·가입 여부 비노출 (e2e)', () => {
   const login = (id: string, password: string) =>
     api().post('/login').send({ id, password });
 
-  it('가입되지 않은 이메일이어도 아이디·비밀번호 찾기는 204를 반환한다', async () => {
+  it('가입되지 않은 이메일로 아이디·비밀번호 찾기를 하면 404를 반환한다', async () => {
     const email = `nobody${Date.now()}@e2e.test`;
-    await api().post('/find-id').send({ email }).expect(204);
-    await api().post('/find-password').send({ email }).expect(204);
+    await api().post('/find-id').send({ email }).expect(404);
+    await api().post('/find-password').send({ email }).expect(404);
   });
 
   it('재설정 요청만으로는 비밀번호가 바뀌지 않고, 코드로 한 번만 변경되며 기존 세션이 폐기된다', async () => {
