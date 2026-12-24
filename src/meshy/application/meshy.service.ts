@@ -27,6 +27,7 @@ import {
   MeshyGenerationJobData,
   MeshyGenerationResult,
 } from '../infrastructure/meshy-generation.queue';
+import { MeshyPromptService } from './meshy-prompt.service';
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_ATTEMPTS = 120;
@@ -96,14 +97,18 @@ export class MeshyService {
       MeshyGenerationJobData,
       MeshyGenerationResult
     >,
+    private readonly meshyPrompt: MeshyPromptService,
   ) {}
 
   async startFromText(
     userId: string,
     prompt: string,
   ): Promise<{ taskId: string }> {
-    const started = await this.start(userId, 'text', () =>
-      this.meshyApiClient.createTextTo3DTask(prompt),
+    // 잠금·하루 상한을 통과한 뒤에만 변환해, 생성 1건당 변환도 1번이다. 채팅에는 원문을 남긴다.
+    const started = await this.start(userId, 'text', async () =>
+      this.meshyApiClient.createTextTo3DTask(
+        await this.meshyPrompt.toEnglish(prompt),
+      ),
     );
     await this.recordStart(userId, started.taskId, prompt, null);
     return started;
