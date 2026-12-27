@@ -7,6 +7,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
+import { canonicalEmail } from '../src/auth/canonical-email';
 import { MESHY_GENERATION_QUEUE } from '../src/meshy/infrastructure/meshy-generation.queue';
 import { User } from '../src/user/entities/user.entity';
 
@@ -20,6 +21,7 @@ describe('Meshy 비동기 생성 API (e2e, Meshy 호출 없음)', () => {
   let app: INestApplication<App>;
   let accessToken: string;
   let userId: string;
+  let email: string;
 
   beforeAll(async () => {
     expect(process.env.MESHY_API_KEY ?? '').toBe('');
@@ -43,6 +45,7 @@ describe('Meshy 비동기 생성 API (e2e, Meshy 호출 없음)', () => {
         verified: true,
       });
     userId = user.userId;
+    email = user.email;
     const res = await request(app.getHttpServer())
       .post('/login')
       .send({ id: loginId, password: PASSWORD })
@@ -75,7 +78,8 @@ describe('Meshy 비동기 생성 API (e2e, Meshy 호출 없음)', () => {
     const redis = await queue.client;
     expect(await redis.get(`meshy-active:${userId}`)).toBeNull();
     // 실패한 생성은 하루 횟수에서도 빠진다.
-    expect(await redis.get(`meshy-daily:${userId}`)).toBe('0');
+    // 하루 횟수는 같은 사람(정규화한 이메일) 기준으로 센다.
+    expect(await redis.get(`meshy-daily:${canonicalEmail(email)}`)).toBe('0');
     // BullMQ는 waiting을 요청하면 paused 개수도 함께 돌려주므로 필요한 필드만 비교한다.
     expect(
       await queue.getJobCounts('waiting', 'active', 'delayed'),
