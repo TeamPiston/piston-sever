@@ -6,6 +6,7 @@ import { FilesModule } from '../files/files.module';
 import { OpenscadModule } from '../openscad/openscad.module';
 import { PrinterModule } from '../printer/printer.module';
 import { SlicerModule } from '../slicer/slicer.module';
+import { User } from '../user/entities/user.entity';
 import { PrintEstimateService } from './application/print-estimate.service';
 import { QueueService } from './application/queue.service';
 import { PrintTask } from './entities/print-task.entity';
@@ -18,7 +19,7 @@ import { QueueController } from './queue.controller';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PrintTask]),
+    TypeOrmModule.forFeature([PrintTask, User]),
     BullModule.registerQueue({
       name: PRINT_PIPELINE_QUEUE,
       defaultJobOptions: {

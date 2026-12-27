@@ -2,6 +2,9 @@ import { InjectQueue } from '@nestjs/bullmq';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   NotFoundException,
@@ -13,12 +16,15 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
+import Redis from 'ioredis';
 import { Repository } from 'typeorm';
 import { ArtworkService } from '../../artwork/application/artwork.service';
+import { canonicalEmail } from '../../auth/canonical-email';
 import { FilesService } from '../../files/application/files.service';
 import { PrinterService } from '../../printer/application/printer.service';
 import { SlicerService } from '../../slicer/application/slicer.service';
 import type { PrinterJob } from '../../printer/domain/ports/printer.port';
+import { User } from '../../user/entities/user.entity';
 import { PrintRequestOptions, PrintTask } from '../entities/print-task.entity';
 import {
   PRINT_PIPELINE_QUEUE,
@@ -44,6 +50,8 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly slicerService: SlicerService,
     private readonly configService: ConfigService,
     private readonly artworkService: ArtworkService,
+    @InjectRepository(User)
+    private readonly users: Repository<User>,
   ) {}
 
   /**
@@ -156,6 +164,100 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
         );
       }
     }
+    const quota = await this.reservePrint(userId);
+    try {
+      return await this.enqueuePrint(userId, artworkName, options, {
+        printer,
+        sourceKey,
+        colorSourceKey,
+      });
+    } catch (error) {
+      await quota.refund();
+      throw error;
+    } finally {
+      await quota.unlock();
+    }
+  }
+
+  /**
+   * 학교 프린터 남용 방지: 허용 목록(PRINT_ALLOWED_EMAILS, 비우면 모두), 1인당 진행 중 1건,
+   * 같은 사람(Gmail 별칭·재가입 포함) 하루 PRINT_DAILY_LIMIT건(기본 3).
+   * 작업을 만들지 못하면 refund로 하루 횟수를 되돌리고, 작업 행을 만든 뒤 unlock한다.
+   */
+  private async reservePrint(
+    userId: string,
+  ): Promise<{ refund: () => Promise<void>; unlock: () => Promise<void> }> {
+    const user = await this.users.findOne({ where: { userId } });
+    if (!user) throw new NotFoundException('사용자를 찾을 수 없습니다.');
+    const email = canonicalEmail(user.email);
+    const allowed = this.configService
+      .get<string>('PRINT_ALLOWED_EMAILS', '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map(canonicalEmail);
+    if (allowed.length > 0 && !allowed.includes(email)) {
+      throw new ForbiddenException(
+        '출력 권한이 없습니다. 관리자에게 출력 권한을 요청해 주세요.',
+      );
+    }
+
+    const redis = (await this.queue.client) as unknown as Redis;
+    // 동시에 두 번 눌러도 진행 중 1건 확인과 작업 생성 사이에 끼어들지 못하게 잠근다.
+    const lockKey = `print-create:${userId}`;
+    if (!(await redis.set(lockKey, '1', 'EX', 30, 'NX'))) {
+      throw new ConflictException('출력 요청을 처리하는 중입니다.');
+    }
+    const unlock = async () => {
+      await redis.del(lockKey);
+    };
+    try {
+      const active = await this.printTasks.count({
+        where: { userId, status: 'PRINTING' },
+      });
+      if (active > 0) {
+        throw new ConflictException(
+          '이미 진행 중인 출력이 있습니다. 끝나거나 취소한 뒤 다시 요청해 주세요.',
+        );
+      }
+      const limit = Number(this.configService.get('PRINT_DAILY_LIMIT')) || 3;
+      const dailyKey = `print-daily:${email}`;
+      const used = await redis.incr(dailyKey);
+      if (used === 1) await redis.expire(dailyKey, 24 * 60 * 60);
+      if (used > limit) {
+        await redis.decr(dailyKey);
+        throw new HttpException(
+          `출력은 하루 ${limit}번까지 요청할 수 있습니다.`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      return {
+        refund: async () => {
+          await redis.decr(dailyKey);
+        },
+        unlock,
+      };
+    } catch (error) {
+      await unlock();
+      throw error;
+    }
+  }
+
+  private async enqueuePrint(
+    userId: string,
+    artworkName: string,
+    options: PrintRequestOptions,
+    {
+      printer,
+      sourceKey,
+      colorSourceKey,
+    }: {
+      printer: { printerId: string; name: string } | null;
+      sourceKey?: string;
+      colorSourceKey?: string;
+    },
+  ): Promise<{ printTask: PrintTask; jobId: string }> {
+    const { colorMode, slot, sizeMm, support, settings } = options;
     const jobId = randomUUID();
     const printTask = await this.printTasks.save(
       this.printTasks.create({
