@@ -1,4 +1,4 @@
-import { Job, UnrecoverableError } from 'bullmq';
+import { DelayedError, Job, UnrecoverableError } from 'bullmq';
 import type { Repository } from 'typeorm';
 import type { FilesService } from '../../files/application/files.service';
 import type { OpenscadService } from '../../openscad/application/openscad.service';
@@ -9,7 +9,12 @@ import { PrintJobData, PrintJobProcessor } from './print-job.processor';
 
 describe('PrintJobProcessor 출력 단계', () => {
   let printTasks: { findOne: jest.Mock; update: jest.Mock };
-  let printerService: { print: jest.Mock; getColorSlots: jest.Mock };
+  let printerService: {
+    print: jest.Mock;
+    cancel: jest.Mock;
+    readiness: jest.Mock;
+    getColorSlots: jest.Mock;
+  };
   let slicerService: {
     slice: jest.Mock;
     sliceColor: jest.Mock;
@@ -31,12 +36,16 @@ describe('PrintJobProcessor 출력 단계', () => {
       } as PrintJobData,
       attemptsMade,
       opts: { attempts: 3 },
+      moveToDelayed: jest.fn(() => Promise.resolve()),
       updateData: jest.fn((data: PrintJobData) => {
         job.data = data;
         return Promise.resolve();
       }),
     };
-    return job as unknown as Job<PrintJobData> & { updateData: jest.Mock };
+    return job as unknown as Job<PrintJobData> & {
+      updateData: jest.Mock;
+      moveToDelayed: jest.Mock;
+    };
   };
 
   beforeEach(() => {
@@ -45,7 +54,9 @@ describe('PrintJobProcessor 출력 단계', () => {
       update: jest.fn(() => Promise.resolve()),
     };
     printerService = {
-      print: jest.fn(() => Promise.resolve()),
+      print: jest.fn(() => Promise.resolve(true)),
+      cancel: jest.fn(() => Promise.resolve()),
+      readiness: jest.fn(() => Promise.resolve('ready')),
       getColorSlots: jest.fn(),
     };
     slicerService = {
@@ -71,6 +82,64 @@ describe('PrintJobProcessor 출력 단계', () => {
     await processor.process(jobAt('print'));
 
     expect(printerService.print).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['busy', 'PRINTER_BUSY'],
+    ['bed', 'BED_NOT_CLEARED'],
+  ])(
+    '프린터가 %s면 보내지 않고 시도 횟수 없이 기다린다',
+    async (readiness, reason) => {
+      printerService.readiness.mockResolvedValue(readiness);
+      const job = jobAt('print');
+
+      await expect(processor.process(job, 'token')).rejects.toBeInstanceOf(
+        DelayedError,
+      );
+      expect(job.moveToDelayed).toHaveBeenCalledWith(
+        expect.any(Number),
+        'token',
+      );
+      expect(printTasks.update).toHaveBeenCalledWith(1, {
+        waitingReason: reason,
+      });
+      expect(printerService.print).not.toHaveBeenCalled();
+    },
+  );
+
+  it('프린터에 닿지 않아도 실패시키지 않고 기다린다', async () => {
+    printerService.readiness.mockRejectedValue(new Error('offline'));
+
+    await expect(processor.process(jobAt('print'))).rejects.toBeInstanceOf(
+      DelayedError,
+    );
+    expect(printTasks.update).toHaveBeenCalledWith(1, {
+      waitingReason: 'PRINTER_OFFLINE',
+    });
+  });
+
+  it('올리는 중에 취소되면 시작하지 않는다', async () => {
+    printerService.print.mockImplementation(
+      async (_path: string, shouldStart: () => Promise<boolean>) => {
+        printTasks.findOne.mockResolvedValue({ id: 1, status: 'CANCELLED' });
+        return shouldStart();
+      },
+    );
+
+    await processor.process(jobAt('print'));
+
+    expect(printerService.cancel).not.toHaveBeenCalled();
+  });
+
+  it('시작 직후 취소가 확인되면 방금 시작한 이 출력을 멈춘다', async () => {
+    printerService.print.mockImplementation(() => {
+      printTasks.findOne.mockResolvedValue({ id: 1, status: 'CANCELLED' });
+      return Promise.resolve(true);
+    });
+
+    await processor.process(jobAt('print'));
+
+    expect(printerService.cancel).toHaveBeenCalledTimes(1);
   });
 
   it('이전 시도가 출력 중에 실패했으면 재출력도 완료 처리도 하지 않고 최종 실패시킨다', async () => {

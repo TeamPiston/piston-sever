@@ -12,6 +12,8 @@ describe('canonicalEmail', () => {
   });
 
   it('다른 도메인은 +별칭과 대소문자만 정리하고 점은 그대로 둔다', () => {
-    expect(canonicalEmail('First.Last+x@School.kr')).toBe('first.last@school.kr');
+    expect(canonicalEmail('First.Last+x@School.kr')).toBe(
+      'first.last@school.kr',
+    );
   });
 });

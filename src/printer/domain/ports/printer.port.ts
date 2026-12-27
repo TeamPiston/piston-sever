@@ -34,4 +34,6 @@ export interface PrinterPort {
   getJobResult?(filename: string, since: Date): Promise<string | null>;
   /** 다색 필라멘트 장치(QIDI Box) 칸 정보. 없거나 지원하지 않으면 구현하지 않거나 빈 배열. */
   getBoxSlots?(): Promise<BoxSlot[]>;
+  /** 끝난 출력 기록을 지워 다음 출력을 받을 수 있게 한다(판을 치웠다는 확인 뒤에만 부른다). */
+  resetFinishedJob?(): Promise<void>;
 }

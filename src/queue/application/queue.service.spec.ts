@@ -442,6 +442,10 @@ describe('QueueService 출력 대상 프린터', () => {
         getState: () => Promise.resolve('active'),
         data: { stage: 'printing', printerId },
       });
+      printerService.getJob.mockResolvedValue({
+        state: 'printing',
+        filename: '1.gcode',
+      });
 
       await service.cancelPrintTask(userId, 1);
 
@@ -452,6 +456,85 @@ describe('QueueService 출력 대상 프린터', () => {
       );
     },
   );
+
+  it('내 파일을 올리는 중에 취소하면 프린터의 앞사람 출력은 멈추지 않는다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      status: 'PRINTING',
+      jobId: 'j',
+    });
+    queue.getJob.mockResolvedValue({
+      getState: () => Promise.resolve('active'),
+      data: { stage: 'printing' },
+    });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '2.gcode',
+    });
+
+    await service.cancelPrintTask(userId, 1);
+
+    expect(printerService.cancel).not.toHaveBeenCalled();
+    expect(printTasks.update).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ status: 'CANCELLED' }),
+    );
+  });
+
+  describe('판을 치웠다는 확인', () => {
+    beforeEach(() => {
+      Object.assign(printerService, {
+        resetFinishedJob: jest.fn(() => Promise.resolve()),
+      });
+    });
+    const reset = () =>
+      (printerService as unknown as { resetFinishedJob: jest.Mock })
+        .resetFinishedJob;
+
+    it('프린터에 남은 끝난 출력이 내 작업이면 기록을 지운다', async () => {
+      printTasks.findOne.mockResolvedValue({ id: 1, status: 'COMPLETED' });
+      printerService.getJob.mockResolvedValue({
+        state: 'complete',
+        filename: '1.gcode',
+      });
+
+      await service.confirmBedCleared(userId, 1);
+
+      expect(reset()).toHaveBeenCalledWith(userId, undefined);
+    });
+
+    it('남은 출력물이 다른 작업이거나 아직 출력 중이면 409', async () => {
+      printTasks.findOne.mockResolvedValue({ id: 1, status: 'COMPLETED' });
+      printerService.getJob.mockResolvedValue({
+        state: 'complete',
+        filename: '2.gcode',
+      });
+      await expect(service.confirmBedCleared(userId, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      printerService.getJob.mockResolvedValue({
+        state: 'printing',
+        filename: '1.gcode',
+      });
+      await expect(service.confirmBedCleared(userId, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(reset()).not.toHaveBeenCalled();
+    });
+
+    it('작업 없이 확인은 관리자만 할 수 있다', async () => {
+      printerService.getJob.mockResolvedValue({
+        state: 'cancelled',
+        filename: '5.gcode',
+      });
+      await expect(service.confirmBedCleared(userId)).rejects.toMatchObject({
+        status: 403,
+      });
+      env.PRINT_ADMIN_EMAILS = 'pistonuser@gmail.com';
+      await service.confirmBedCleared(userId);
+      expect(reset()).toHaveBeenCalledWith(userId, undefined);
+    });
+  });
 
   it('프린터로 보낸 작업은 프린터 진행 상황으로 진행률과 남은 시간을 갱신한다', async () => {
     printTasks.findOne.mockResolvedValue({

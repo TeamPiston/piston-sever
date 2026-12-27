@@ -115,16 +115,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     artworkName: string,
     options: PrintRequestOptions = {},
   ): Promise<{ printTask: PrintTask; jobId: string }> {
-    const {
-      printerId,
-      meshyTaskId,
-      artworkId,
-      colorMode,
-      slot,
-      sizeMm,
-      support,
-      settings,
-    } = options;
+    const { printerId, meshyTaskId, artworkId, colorMode, slot } = options;
     // 본인 프린터인지 요청 시점에 확인한다(없으면 404, 남의 것이면 403).
     const printer = printerId
       ? await this.printerService.findOneOwned(userId, printerId)
@@ -477,24 +468,72 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  /** 프린터로 보내는 중이거나, 프린터가 지금 이 작업 파일을 출력 중이면 true. */
+  /**
+   * 판을 치웠다는 확인. 프린터에 남은 끝난 출력이 이 작업일 때 작업 주인이 하거나,
+   * printTaskId 없이 관리자(PRINT_ADMIN_EMAILS)가 기본 프린터에 한다. 그 뒤 기다리던 출력이 시작된다.
+   */
+  async confirmBedCleared(userId: string, printTaskId?: number): Promise<void> {
+    let printerId: string | undefined;
+    if (printTaskId === undefined) {
+      const user = await this.users.findOne({ where: { userId } });
+      const admins = this.configService
+        .get<string>('PRINT_ADMIN_EMAILS', '')
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean)
+        .map(canonicalEmail);
+      if (!user || !admins.includes(canonicalEmail(user.email))) {
+        throw new ForbiddenException('관리자만 확인할 수 있습니다.');
+      }
+    } else {
+      const task = await this.printTasks.findOne({
+        where: { id: printTaskId, userId },
+      });
+      if (!task) {
+        throw new NotFoundException(
+          `출력 작업 ${printTaskId}를 찾을 수 없습니다.`,
+        );
+      }
+      if (task.status === 'PRINTING') {
+        throw new ConflictException('아직 출력 중인 작업입니다.');
+      }
+      printerId = task.requestOptions?.printerId;
+    }
+    const printerJob = await this.printerService.getJob(userId, printerId);
+    if (!printerJob || printerJob.state === 'standby') return;
+    if (['printing', 'paused'].includes(printerJob.state)) {
+      throw new ConflictException('프린터가 출력 중입니다.');
+    }
+    if (
+      printTaskId !== undefined &&
+      printerJob.filename !== `${printTaskId}.gcode`
+    ) {
+      throw new ConflictException('프린터에 남은 출력물은 이 작업이 아닙니다.');
+    }
+    await this.printerService.resetFinishedJob(userId, printerId);
+  }
+
+  /**
+   * 프린터가 지금 이 작업 파일을 출력 중이면 true. 아직 올리는 중(printing 단계)이면 프린터는
+   * 앞사람 출력을 하고 있을 수 있어 멈추지 않는다. 그 경우 처리기가 시작 전후로 취소를 확인한다.
+   */
   private async isOnPrinter(
     userId: string,
     printTaskId: number,
     data: PrintJobData,
   ): Promise<boolean> {
-    if (data.stage === 'printing') return true;
-    if (data.stage !== 'done') return false;
+    if (data.stage !== 'printing' && data.stage !== 'done') return false;
     try {
       const printerJob = await this.printerService.getJob(
         userId,
         data.printerId,
       );
       // 다른 사람의 다음 출력을 멈추지 않도록 파일명으로 확인한다.
+      // 진행 상황을 알 수 없는 프린터는 보낸 뒤(done)에만 멈춘다.
+      if (!printerJob) return data.stage === 'done';
       return (
-        !printerJob ||
-        (printerJob.filename === `${printTaskId}.gcode` &&
-          ['printing', 'paused'].includes(printerJob.state))
+        printerJob.filename === `${printTaskId}.gcode` &&
+        ['printing', 'paused'].includes(printerJob.state)
       );
     } catch {
       return false;

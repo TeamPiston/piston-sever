@@ -40,6 +40,15 @@ export class MoonrakerAdapter implements PrinterPort {
     });
   }
 
+  /** Klipper는 출력이 끝나도 print_stats를 complete로 남긴다. 지우면 standby가 된다. */
+  async resetFinishedJob(): Promise<void> {
+    await this.http.post(
+      `${this.url}/printer/gcode/script`,
+      { script: 'SDCARD_RESET_FILE' },
+      { headers: this.headers, timeout: 10_000 },
+    );
+  }
+
   async getJob(): Promise<PrinterJob> {
     const response = await this.http.get<{
       result: {
