@@ -43,7 +43,18 @@ QIDI_STUDIO_BIN=/opt/qidi-studio/AppRun
 # Redis
 REDIS_HOST=redis
 REDIS_PORT=6379
+
+# 출력 제한 (같은 사람은 Gmail 점·+별칭을 합쳐 센다)
+PRINT_DAILY_LIMIT=3            # 하루 출력 요청 수
+PRINT_ALLOWED_EMAILS=          # 쉼표로 구분. 비우면 모두 출력 가능
+PRINT_ADMIN_EMAILS=            # 기본 프린터 판을 치웠다고 확인할 수 있는 관리자
 ```
+
+- 출력은 1인당 진행 중 1건이다. 프린터로 보내기 전에 프린터가 비었는지(`standby`) 확인하고,
+  끝난 출력이 남아 있으면 `POST /api/prints/:id/bed-cleared`(작업 주인) 또는
+  `POST /api/prints/bed-cleared`(관리자)로 판을 치웠다고 확인해야 다음 출력이 시작된다.
+  기다리는 이유는 `waitingReason`(PRINTER_BUSY, BED_NOT_CLEARED, PRINTER_OFFLINE)으로 내려간다.
+- 사용자가 등록한 프린터 주소는 내부망·로컬 IP(DNS 결과 포함)와 `?`·`#`를 받지 않는다.
 
 ---
 
