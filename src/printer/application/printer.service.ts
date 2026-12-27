@@ -16,6 +16,7 @@ import { UpdatePrinterDto } from '../dto/update-printer.dto';
 import { Printer } from '../entities/printer.entity';
 import { MoonrakerAdapter } from '../infrastructure/adapters/moonraker.adapter';
 import { PrinterAdapterFactory } from '../infrastructure/printer-adapter.factory';
+import { assertPublicPrinterAddress } from '../infrastructure/safe-address';
 
 @Injectable()
 export class PrinterService {
@@ -29,6 +30,7 @@ export class PrinterService {
   ) {}
 
   async register(userId: string, dto: CreatePrinterDto): Promise<Printer> {
+    await assertPublicPrinterAddress(dto.type, dto.url);
     const printer = this.printerRepository.create({
       ...dto,
       userId,
@@ -48,6 +50,7 @@ export class PrinterService {
   async testConnection(
     dto: CreatePrinterDto,
   ): Promise<{ status: 'online' | 'offline'; state: string }> {
+    await assertPublicPrinterAddress(dto.type, dto.url);
     let state = 'offline';
     try {
       state = await this.adapterFactory
@@ -90,6 +93,12 @@ export class PrinterService {
     dto: UpdatePrinterDto,
   ): Promise<Printer> {
     const printer = await this.findOneOwned(userId, printerId);
+    if (dto.url !== undefined || dto.type !== undefined) {
+      await assertPublicPrinterAddress(
+        dto.type ?? printer.type,
+        dto.url ?? printer.url,
+      );
+    }
     // 생략한 필드는 DTO에 undefined로 들어오므로 제외해 기존 값을 유지한다(null은 값 삭제).
     const changes = Object.fromEntries(
       Object.entries(dto).filter(([, value]) => value !== undefined),
@@ -109,19 +118,23 @@ export class PrinterService {
     return adapter.getStatus();
   }
 
+  /** 올린 뒤 shouldStart가 false면(그사이 취소) 시작하지 않고 false를 돌려준다. */
   async printOnPrinter(
     userId: string,
     printerId: string,
     gcodePath: string,
-  ): Promise<void> {
+    shouldStart: () => Promise<boolean> = () => Promise.resolve(true),
+  ): Promise<boolean> {
     const printer = await this.findOneOwned(userId, printerId);
     const adapter = this.adapterFactory.create(printer);
     const gcode = await fs.readFile(gcodePath);
     const filename = path.basename(gcodePath);
     this.logger.log(`[${printer.name}] 출력 준비: ${filename}`);
     await adapter.uploadGcode(gcode, filename);
+    if (!(await shouldStart())) return false;
     await adapter.startPrint(filename);
     this.logger.log(`[${printer.name}] 출력 시작: ${filename}`);
+    return true;
   }
 
   async cancelOnPrinter(userId: string, printerId: string): Promise<void> {
@@ -131,14 +144,19 @@ export class PrinterService {
   }
 
   /** printerId 없이 들어온 출력은 env의 기본 프린터(MOONRAKER_URL)로 보낸다. */
-  async print(gcodePath: string): Promise<void> {
+  async print(
+    gcodePath: string,
+    shouldStart: () => Promise<boolean> = () => Promise.resolve(true),
+  ): Promise<boolean> {
     const adapter = this.defaultAdapter();
     const gcode = await fs.readFile(gcodePath);
     const filename = path.basename(gcodePath);
     this.logger.log(`출력 준비: ${filename}`);
     await adapter.uploadGcode(gcode, filename);
+    if (!(await shouldStart())) return false;
     await adapter.startPrint(filename);
     this.logger.log(`출력 시작: ${filename}`);
+    return true;
   }
 
   async cancel(): Promise<void> {
@@ -165,6 +183,28 @@ export class PrinterService {
       ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
       : this.defaultAdapter();
     return adapter.getJobResult?.(filename, since);
+  }
+
+  /**
+   * 다음 출력을 보내도 되는지. 출력 중이면 busy, 끝난 출력(완료·취소·오류)이 남아 있으면
+   * 판에 출력물이 있을 수 있어 bed(치웠다는 확인이 필요).
+   * shortcut: 진행 상황을 알 수 없는 프린터(OctoPrint 등)는 확인하지 못해 ready로 본다.
+   */
+  async readiness(
+    userId: string,
+    printerId?: string,
+  ): Promise<'ready' | 'busy' | 'bed'> {
+    const job = await this.getJob(userId, printerId);
+    if (!job || job.state === 'standby') return 'ready';
+    return ['printing', 'paused'].includes(job.state) ? 'busy' : 'bed';
+  }
+
+  /** 판을 치웠다는 확인. 끝난 출력 기록을 지워 다음 출력이 시작될 수 있게 한다. */
+  async resetFinishedJob(userId: string, printerId?: string): Promise<void> {
+    const adapter: PrinterPort = printerId
+      ? this.adapterFactory.create(await this.findOneOwned(userId, printerId))
+      : this.defaultAdapter();
+    await adapter.resetFinishedJob?.();
   }
 
   /** printerId가 없으면 기본 프린터의 QIDI Box 칸. Box가 없거나 지원하지 않으면 빈 배열. */

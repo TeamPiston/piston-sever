@@ -1,7 +1,8 @@
 import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Job, UnrecoverableError } from 'bullmq';
+import { DelayedError, Job, UnrecoverableError } from 'bullmq';
+import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { Repository } from 'typeorm';
@@ -58,6 +59,9 @@ export interface PrintJobData {
   modelUrl?: string;
 }
 
+/** 프린터가 비기를 기다릴 때 다시 확인하는 간격. */
+export const PRINTER_WAIT_MS = 60_000;
+
 const STAGE_PROGRESS: Record<PrintJobData['stage'], number> = {
   generate: 10,
   slice: 40,
@@ -90,7 +94,7 @@ export class PrintJobProcessor extends WorkerHost {
    * job 데이터의 stage를 기준으로 SCAD 생성/STL 변환, 슬라이싱, 출력을 순서대로 수행한다.
    * 각 단계 완료 후 job 데이터를 갱신하여, 재시도 시 이미 완료된 단계와 중복 출력을 건너뛴다.
    */
-  async process(job: Job<PrintJobData>): Promise<void> {
+  async process(job: Job<PrintJobData>, token?: string): Promise<void> {
     const { printTaskId, prompt } = job.data;
     let { stlPath, gcodePath } = job.data;
 
@@ -139,8 +143,9 @@ export class PrintJobProcessor extends WorkerHost {
 
       let modelUrl: string | undefined;
       try {
+        // 인증 없이 내려받는 경로라 작업 번호처럼 추측할 수 있는 이름을 쓰지 않는다.
         modelUrl = await this.filesService.uploadFile(
-          `models/${printTaskId}.stl`,
+          `models/${randomUUID()}.stl`,
           stlPath,
         );
       } catch (error) {
@@ -184,11 +189,7 @@ export class PrintJobProcessor extends WorkerHost {
     }
 
     // 생성·슬라이싱 중에 사용자가 취소했으면 프린터로 보내지 않는다.
-    const current = await this.printTasks.findOne({
-      where: { id: printTaskId },
-      select: { id: true, status: true },
-    });
-    if (current?.status !== 'PRINTING') {
+    if (!(await this.isStillPrinting(printTaskId))) {
       this.logger.log(`[${printTaskId}] 취소된 작업이라 출력하지 않습니다`);
       return;
     }
@@ -199,14 +200,49 @@ export class PrintJobProcessor extends WorkerHost {
       throw new UnrecoverableError(
         '이전 출력 시도가 중간에 실패해 출력 여부를 확인할 수 없습니다. 프린터를 확인한 뒤 다시 요청하세요.',
       );
-    } else {
-      this.logger.log(`[${printTaskId}] 출력 시작`);
-      await job.updateData({ ...job.data, stage: 'printing' });
-      await this.updateProgress(printTaskId, 'printing');
-      const { userId, printerId } = job.data;
+    }
+
+    // 앞 출력물이 판에 남아 있으면 부딪혀 프린터가 망가질 수 있다. 비고, 치웠다는 확인이 있을 때만 보낸다.
+    const { userId, printerId } = job.data;
+    const readiness = await this.printerService
+      .readiness(userId, printerId)
+      .catch(() => 'offline' as const);
+    if (readiness !== 'ready') {
+      await this.printTasks.update(printTaskId, {
+        waitingReason:
+          readiness === 'busy'
+            ? 'PRINTER_BUSY'
+            : readiness === 'bed'
+              ? 'BED_NOT_CLEARED'
+              : 'PRINTER_OFFLINE',
+      });
+      // 시도 횟수를 쓰지 않고 다시 기다린다. 기다리는 동안 취소하면 큐에서 빠진다.
+      await job.moveToDelayed(Date.now() + PRINTER_WAIT_MS, token);
+      throw new DelayedError();
+    }
+    await this.printTasks.update(printTaskId, { waitingReason: null });
+
+    this.logger.log(`[${printTaskId}] 출력 시작`);
+    await job.updateData({ ...job.data, stage: 'printing' });
+    await this.updateProgress(printTaskId, 'printing');
+    const stillWanted = () => this.isStillPrinting(printTaskId);
+    const started = await (printerId
+      ? this.printerService.printOnPrinter(
+          userId,
+          printerId,
+          gcodePath,
+          stillWanted,
+        )
+      : this.printerService.print(gcodePath, stillWanted));
+    if (!started) {
+      this.logger.log(
+        `[${printTaskId}] 올리는 중에 취소돼 시작하지 않았습니다`,
+      );
+    } else if (!(await stillWanted())) {
+      // 시작 직전에 취소가 들어왔다. 방금 시작한 것이 이 작업이라 바로 멈춘다.
       await (printerId
-        ? this.printerService.printOnPrinter(userId, printerId, gcodePath)
-        : this.printerService.print(gcodePath));
+        ? this.printerService.cancelOnPrinter(userId, printerId)
+        : this.printerService.cancel());
     }
 
     await job.updateData({ ...job.data, stage: 'done' });
@@ -273,6 +309,15 @@ export class PrintJobProcessor extends WorkerHost {
         .filter((file): file is string => Boolean(file))
         .map((file) => fs.rm(file, { force: true })),
     );
+  }
+
+  /** 사용자가 취소하지 않았는지(PRINTING인지). */
+  private async isStillPrinting(printTaskId: number): Promise<boolean> {
+    const current = await this.printTasks.findOne({
+      where: { id: printTaskId },
+      select: { id: true, status: true },
+    });
+    return current?.status === 'PRINTING';
   }
 
   private async updateProgress(

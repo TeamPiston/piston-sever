@@ -25,6 +25,11 @@ export interface PrintRequestOptions {
 
 export type PrintTaskStatus = 'PRINTING' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
 
+export type PrintWaitingReason =
+  | 'PRINTER_BUSY'
+  | 'BED_NOT_CLEARED'
+  | 'PRINTER_OFFLINE';
+
 @Entity('print_tasks')
 export class PrintTask {
   @PrimaryGeneratedColumn()
@@ -107,6 +112,18 @@ export class PrintTask {
   /** 마지막으로 프린터 상태를 받아 온 시각. 프린터에 닿지 않으면 갱신되지 않는다. */
   @Column({ name: 'synced_at', type: 'timestamptz', nullable: true })
   syncedAt: Date | null;
+
+  /**
+   * 프린터로 보내기 전에 기다리는 이유. PRINTER_BUSY(다른 출력 중), BED_NOT_CLEARED(앞 출력물을
+   * 치웠다는 확인 필요), PRINTER_OFFLINE(프린터에 닿지 않음). 기다리지 않으면 null.
+   */
+  @Column({
+    name: 'waiting_reason',
+    type: 'varchar',
+    length: 30,
+    nullable: true,
+  })
+  waitingReason: PrintWaitingReason | null;
 
   /** 처음 요청한 출력 옵션. 다시 출력할 때 그대로 쓴다. */
   @Column({ name: 'request_options', type: 'jsonb', nullable: true })

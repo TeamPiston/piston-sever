@@ -6,6 +6,7 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { Printer } from '../src/printer/entities/printer.entity';
+import { PrinterAdapterFactory } from '../src/printer/infrastructure/printer-adapter.factory';
 import { User } from '../src/user/entities/user.entity';
 
 const PASSWORD = 'e2e-password-1234';
@@ -17,9 +18,15 @@ describe('프린터 API 인증값 마스킹 (e2e)', () => {
   let accessToken: string;
 
   beforeAll(async () => {
+    // 실제 프린터에 연결하지 않는다(테스트 주소는 공인 IP라 연결을 시도하면 시간 초과까지 기다린다).
     const moduleFixture = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(PrinterAdapterFactory)
+      .useValue({
+        create: () => ({ getStatus: () => Promise.resolve('offline') }),
+      })
+      .compile();
     app = moduleFixture.createNestApplication();
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, transform: true }),
@@ -63,7 +70,7 @@ describe('프린터 API 인증값 마스킹 (e2e)', () => {
       .send({
         name: 'bambu',
         type: 'bambu',
-        url: 'http://printer.local',
+        url: '203.0.113.10',
         apiKey: 'secret-key',
         accessCode: 'secret-code',
         serialNumber: 'SN-1',

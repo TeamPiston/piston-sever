@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { AxiosInstance } from 'axios';
 import FormData from 'form-data';
 import {
   BoxSlot,
@@ -13,6 +13,7 @@ export class MoonrakerAdapter implements PrinterPort {
   constructor(
     private readonly url: string,
     apiKey?: string | null,
+    private readonly http: AxiosInstance = axios,
   ) {
     this.headers = apiKey ? { 'X-Api-Key': apiKey } : {};
   }
@@ -20,13 +21,13 @@ export class MoonrakerAdapter implements PrinterPort {
   async uploadGcode(gcode: Buffer, filename: string): Promise<void> {
     const formData = new FormData();
     formData.append('file', gcode, filename);
-    await axios.post(`${this.url}/server/files/upload`, formData, {
+    await this.http.post(`${this.url}/server/files/upload`, formData, {
       headers: { ...formData.getHeaders(), ...this.headers },
     });
   }
 
   async startPrint(filename: string): Promise<void> {
-    await axios.post(
+    await this.http.post(
       `${this.url}/printer/print/start`,
       { filename },
       { headers: this.headers },
@@ -34,13 +35,22 @@ export class MoonrakerAdapter implements PrinterPort {
   }
 
   async cancelPrint(): Promise<void> {
-    await axios.post(`${this.url}/printer/print/cancel`, undefined, {
+    await this.http.post(`${this.url}/printer/print/cancel`, undefined, {
       headers: this.headers,
     });
   }
 
+  /** Klipper는 출력이 끝나도 print_stats를 complete로 남긴다. 지우면 standby가 된다. */
+  async resetFinishedJob(): Promise<void> {
+    await this.http.post(
+      `${this.url}/printer/gcode/script`,
+      { script: 'SDCARD_RESET_FILE' },
+      { headers: this.headers, timeout: 10_000 },
+    );
+  }
+
   async getJob(): Promise<PrinterJob> {
-    const response = await axios.get<{
+    const response = await this.http.get<{
       result: {
         status: {
           print_stats: {
@@ -68,7 +78,7 @@ export class MoonrakerAdapter implements PrinterPort {
   }
 
   async getJobResult(filename: string, since: Date): Promise<string | null> {
-    const response = await axios.get<{
+    const response = await this.http.get<{
       result: { jobs: { filename: string; status: string }[] };
     }>(`${this.url}/server/history/list`, {
       params: {
@@ -87,7 +97,7 @@ export class MoonrakerAdapter implements PrinterPort {
 
   /** QIDI 펌웨어의 box_extras에서 첫 번째 연결된 Box의 칸 정보를 읽는다. */
   async getBoxSlots(): Promise<BoxSlot[]> {
-    const response = await axios.get<{
+    const response = await this.http.get<{
       result: { status: { box_extras?: { boxes?: QidiBox[] } } };
     }>(`${this.url}/printer/objects/query?box_extras`, {
       headers: this.headers,
@@ -98,7 +108,7 @@ export class MoonrakerAdapter implements PrinterPort {
 
   async getStatus(): Promise<string> {
     try {
-      const response = await axios.get<{ result?: { state?: string } }>(
+      const response = await this.http.get<{ result?: { state?: string } }>(
         `${this.url}/printer/info`,
         { headers: this.headers, timeout: 5000 },
       );

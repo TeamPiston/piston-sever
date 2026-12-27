@@ -127,6 +127,23 @@ export class PrintTasksController {
     return printTask;
   }
 
+  /** 관리자: 기본 프린터 판을 치웠다고 확인한다(주인이 확인하지 않아 출력이 밀릴 때). */
+  @Post('bed-cleared')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmBedClearedByAdmin(@CurrentUser() user: { userId: string }) {
+    await this.queueService.confirmBedCleared(user.userId);
+  }
+
+  /** 끝난 내 출력물을 판에서 치웠다고 확인한다. 그래야 다음 출력이 시작된다. */
+  @Post(':id/bed-cleared')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async confirmBedCleared(
+    @CurrentUser() user: { userId: string },
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    await this.queueService.confirmBedCleared(user.userId, id);
+  }
+
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   async cancel(

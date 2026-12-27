@@ -11,18 +11,48 @@ import type { FilesService } from '../../files/application/files.service';
 import type { PrinterService } from '../../printer/application/printer.service';
 import type { SlicerService } from '../../slicer/application/slicer.service';
 import type { ArtworkService } from '../../artwork/application/artwork.service';
+import type { User } from '../../user/entities/user.entity';
 import type { PrintTask } from '../entities/print-task.entity';
 import { historyPatch, printTaskPatch, QueueService } from './queue.service';
 
+/** SET NX/EX, INCR/DECR/EXPIRE, DEL만 흉내 내는 인메모리 Redis. */
+function fakeRedis() {
+  const store = new Map<string, string>();
+  return {
+    store,
+    set: jest.fn((key: string, value: string, ...args: unknown[]) => {
+      if (args.includes('NX') && store.has(key)) return Promise.resolve(null);
+      store.set(key, value);
+      return Promise.resolve('OK');
+    }),
+    incr: jest.fn((key: string) => {
+      const next = Number(store.get(key) ?? 0) + 1;
+      store.set(key, String(next));
+      return Promise.resolve(next);
+    }),
+    decr: jest.fn((key: string) => {
+      const next = Number(store.get(key) ?? 0) - 1;
+      store.set(key, String(next));
+      return Promise.resolve(next);
+    }),
+    expire: jest.fn(() => Promise.resolve(1)),
+    del: jest.fn((key: string) => Promise.resolve(Number(store.delete(key)))),
+  };
+}
+
 describe('QueueService 출력 대상 프린터', () => {
   const userId = '7';
-  let queue: { add: jest.Mock; getJob: jest.Mock };
+  let queue: { add: jest.Mock; getJob: jest.Mock; client: Promise<unknown> };
+  let redis: ReturnType<typeof fakeRedis>;
+  let env: Record<string, string>;
+  let users: { findOne: jest.Mock };
   let printTasks: {
     create: jest.Mock;
     save: jest.Mock;
     findOne: jest.Mock;
     update: jest.Mock;
     find: jest.Mock;
+    count: jest.Mock;
   };
   let printerService: {
     findOneOwned: jest.Mock;
@@ -39,7 +69,18 @@ describe('QueueService 출력 대상 프린터', () => {
   let artworkService: { findModel: jest.Mock };
 
   beforeEach(() => {
-    queue = { add: jest.fn(), getJob: jest.fn() };
+    redis = fakeRedis();
+    env = {};
+    queue = {
+      add: jest.fn(),
+      getJob: jest.fn(),
+      client: Promise.resolve(redis),
+    };
+    users = {
+      findOne: jest.fn(() =>
+        Promise.resolve({ email: 'Piston.User@gmail.com' }),
+      ),
+    };
     printTasks = {
       create: jest.fn((row: Partial<PrintTask>) => row),
       save: jest.fn((row: Partial<PrintTask>) =>
@@ -48,6 +89,7 @@ describe('QueueService 출력 대상 프린터', () => {
       findOne: jest.fn(),
       update: jest.fn(),
       find: jest.fn(() => Promise.resolve([])),
+      count: jest.fn(() => Promise.resolve(0)),
     };
     printerService = {
       findOneOwned: jest.fn(() =>
@@ -78,9 +120,56 @@ describe('QueueService 출력 대상 프린터', () => {
       printerService as unknown as PrinterService,
       filesService as unknown as FilesService,
       slicerService as unknown as SlicerService,
-      { get: (_key: string, fallback: unknown) => fallback } as ConfigService,
+      {
+        get: (key: string, fallback: unknown) => env[key] ?? fallback,
+      } as ConfigService,
       artworkService as unknown as ArtworkService,
+      users as unknown as Repository<User>,
     );
+  });
+
+  it('진행 중인 출력이 있으면 409, 작업을 만들지 않는다', async () => {
+    printTasks.count.mockResolvedValueOnce(1);
+
+    await expect(service.createPrintTask(userId, '컵')).rejects.toThrow(
+      ConflictException,
+    );
+    expect(queue.add).not.toHaveBeenCalled();
+    expect(redis.store.has(`print-create:${userId}`)).toBe(false);
+  });
+
+  it('Gmail 별칭을 같은 사람으로 보고 하루 한도를 넘으면 429', async () => {
+    env.PRINT_DAILY_LIMIT = '2';
+    await service.createPrintTask(userId, '컵');
+    users.findOne.mockResolvedValueOnce({ email: 'pistonuser+2@gmail.com' });
+    await service.createPrintTask('8', '컵');
+    users.findOne.mockResolvedValueOnce({ email: 'p.istonuser@gmail.com' });
+
+    await expect(service.createPrintTask('9', '컵')).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(queue.add).toHaveBeenCalledTimes(2);
+    expect(redis.store.get('print-daily:pistonuser@gmail.com')).toBe('2');
+  });
+
+  it('작업 등록이 실패하면 하루 횟수를 되돌리고 잠금을 푼다', async () => {
+    queue.add.mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(service.createPrintTask(userId, '컵')).rejects.toThrow(
+      'redis down',
+    );
+    expect(redis.store.get('print-daily:pistonuser@gmail.com')).toBe('0');
+    expect(redis.store.has(`print-create:${userId}`)).toBe(false);
+  });
+
+  it('허용 목록이 있으면 목록에 없는 사람은 403', async () => {
+    env.PRINT_ALLOWED_EMAILS = 'teacher@school.kr, piston.user+admin@gmail.com';
+    await service.createPrintTask(userId, '컵');
+    users.findOne.mockResolvedValueOnce({ email: 'other@gmail.com' });
+
+    await expect(service.createPrintTask('8', '컵')).rejects.toMatchObject({
+      status: 403,
+    });
   });
 
   it('Feed 공개 작품은 작성자 경로의 모델로 출력하고, meshyTaskId와 함께 보내면 400', async () => {
@@ -353,6 +442,10 @@ describe('QueueService 출력 대상 프린터', () => {
         getState: () => Promise.resolve('active'),
         data: { stage: 'printing', printerId },
       });
+      printerService.getJob.mockResolvedValue({
+        state: 'printing',
+        filename: '1.gcode',
+      });
 
       await service.cancelPrintTask(userId, 1);
 
@@ -363,6 +456,85 @@ describe('QueueService 출력 대상 프린터', () => {
       );
     },
   );
+
+  it('내 파일을 올리는 중에 취소하면 프린터의 앞사람 출력은 멈추지 않는다', async () => {
+    printTasks.findOne.mockResolvedValue({
+      id: 1,
+      status: 'PRINTING',
+      jobId: 'j',
+    });
+    queue.getJob.mockResolvedValue({
+      getState: () => Promise.resolve('active'),
+      data: { stage: 'printing' },
+    });
+    printerService.getJob.mockResolvedValue({
+      state: 'printing',
+      filename: '2.gcode',
+    });
+
+    await service.cancelPrintTask(userId, 1);
+
+    expect(printerService.cancel).not.toHaveBeenCalled();
+    expect(printTasks.update).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ status: 'CANCELLED' }),
+    );
+  });
+
+  describe('판을 치웠다는 확인', () => {
+    beforeEach(() => {
+      Object.assign(printerService, {
+        resetFinishedJob: jest.fn(() => Promise.resolve()),
+      });
+    });
+    const reset = () =>
+      (printerService as unknown as { resetFinishedJob: jest.Mock })
+        .resetFinishedJob;
+
+    it('프린터에 남은 끝난 출력이 내 작업이면 기록을 지운다', async () => {
+      printTasks.findOne.mockResolvedValue({ id: 1, status: 'COMPLETED' });
+      printerService.getJob.mockResolvedValue({
+        state: 'complete',
+        filename: '1.gcode',
+      });
+
+      await service.confirmBedCleared(userId, 1);
+
+      expect(reset()).toHaveBeenCalledWith(userId, undefined);
+    });
+
+    it('남은 출력물이 다른 작업이거나 아직 출력 중이면 409', async () => {
+      printTasks.findOne.mockResolvedValue({ id: 1, status: 'COMPLETED' });
+      printerService.getJob.mockResolvedValue({
+        state: 'complete',
+        filename: '2.gcode',
+      });
+      await expect(service.confirmBedCleared(userId, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      printerService.getJob.mockResolvedValue({
+        state: 'printing',
+        filename: '1.gcode',
+      });
+      await expect(service.confirmBedCleared(userId, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(reset()).not.toHaveBeenCalled();
+    });
+
+    it('작업 없이 확인은 관리자만 할 수 있다', async () => {
+      printerService.getJob.mockResolvedValue({
+        state: 'cancelled',
+        filename: '5.gcode',
+      });
+      await expect(service.confirmBedCleared(userId)).rejects.toMatchObject({
+        status: 403,
+      });
+      env.PRINT_ADMIN_EMAILS = 'pistonuser@gmail.com';
+      await service.confirmBedCleared(userId);
+      expect(reset()).toHaveBeenCalledWith(userId, undefined);
+    });
+  });
 
   it('프린터로 보낸 작업은 프린터 진행 상황으로 진행률과 남은 시간을 갱신한다', async () => {
     printTasks.findOne.mockResolvedValue({
