@@ -8,6 +8,7 @@ import {
   IsString,
   Matches,
   Max,
+  MaxLength,
   IsNumber,
   Min,
   ValidateNested,
@@ -136,7 +137,12 @@ export class PrintOptionsDto {
 }
 
 export class CreatePrintTaskDto extends PrintOptionsDto {
+  /** SCAD 주석에 들어가므로 줄바꿈 등 제어 문자는 받지 않는다. */
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
+  @Matches(/^[^\p{Cc}\u2028\u2029]*$/u, {
+    message: 'artworkName에 줄바꿈 등 제어 문자를 넣을 수 없습니다.',
+  })
   artworkName: string;
 }

@@ -35,3 +35,17 @@ describe('CreatePrintTaskDto 세부 출력 설정', () => {
     ).toEqual(['layerHeight', 'infillPattern', 'brim', 'nozzleTemp']);
   });
 });
+
+describe('CreatePrintTaskDto 작품명', () => {
+  const failed = async (artworkName: string) =>
+    (await validate(plainToInstance(CreatePrintTaskDto, { artworkName }))).map(
+      ({ property }) => property,
+    );
+
+  it('줄바꿈·제어 문자나 100자를 넘는 이름은 거부한다', async () => {
+    expect(await failed('고양이\ncube([1,1,1]);')).toEqual(['artworkName']);
+    expect(await failed('고양이\u2028')).toEqual(['artworkName']);
+    expect(await failed('가'.repeat(101))).toEqual(['artworkName']);
+    expect(await failed('귀여운 고양이 (2)')).toEqual([]);
+  });
+});
