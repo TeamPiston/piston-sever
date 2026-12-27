@@ -70,7 +70,7 @@ describe('프린터 API 인증값 마스킹 (e2e)', () => {
       .send({
         name: 'bambu',
         type: 'bambu',
-        url: 'http://203.0.113.10:7125',
+        url: '203.0.113.10',
         apiKey: 'secret-key',
         accessCode: 'secret-code',
         serialNumber: 'SN-1',
