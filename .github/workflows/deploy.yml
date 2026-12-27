@@ -17,19 +17,23 @@ jobs:
     # 빌드 캐시가 없으면 이미지 전체를 다시 받아 빌드해 오래 걸릴 수 있다(2코어 서버).
     timeout-minutes: 90
     steps:
-      - name: Install sshpass
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
-
       # 서버 앞 게이트웨이가 SSH 접속을 자주 끊는다(connection reset). ssh 종료 코드 255(접속 실패)만
       # 다시 시도하고, 배포 스크립트 자체가 실패하면(빌드 오류 등) 바로 멈춘다.
       - name: Deploy over SSH
+        # 배포 전용 키(서버에서 restrict)로 접속하고, 서버 키를 고정해 다른 서버에 접속하지 않는다.
+        # 고정 키는 HostKeyAlias(piston-deploy) 이름으로 저장해 DEPLOY_HOST 표기와 상관없이 맞춘다.
         env:
-          SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/deploy_known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/deploy_known_hosts
           script=$(cat <<'SCRIPT'
           set -e
           cd "$DEPLOY_PATH"
@@ -44,7 +48,9 @@ jobs:
           )
           for attempt in 1 2 3 4 5; do
             code=0
-            sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 \
+            ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes \
+              -o HostKeyAlias=piston-deploy -o UserKnownHostsFile=~/.ssh/deploy_known_hosts \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 \
               -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -p "$DEPLOY_PORT" \
               "$DEPLOY_USER@$DEPLOY_HOST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" <<< "$script" || code=$?
             if [ "$code" -eq 0 ]; then exit 0; fi
