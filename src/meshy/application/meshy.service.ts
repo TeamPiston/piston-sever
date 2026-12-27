@@ -16,8 +16,10 @@ import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 import { Repository } from 'typeorm';
+import { canonicalEmail } from '../../auth/canonical-email';
 import { ChatMessage, ChatRole } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
+import { UserService } from '../../user/application/user.service';
 import {
   MeshyApiClient,
   MeshyTaskResult,
@@ -61,11 +63,20 @@ function activeKey(userId: string): string {
   return `meshy-active:${userId}`;
 }
 
-/** 첫 생성부터 24시간 동안의 생성 횟수. */
-function dailyKey(userId: string): string {
-  return `meshy-daily:${userId}`;
+/** 첫 생성부터 24시간 동안의 생성 횟수. 별칭 메일·탈퇴 후 재가입으로 피하지 못하게 정규화한 이메일로 센다. */
+function dailyKey(email: string): string {
+  return `meshy-daily:${canonicalEmail(email)}`;
 }
+/** 모든 사용자를 합친 하루 생성 횟수(유료 API 비용 상한). */
+const GLOBAL_DAILY_KEY = 'meshy-daily-global';
 const DAILY_WINDOW_SECONDS = 24 * 60 * 60;
+
+/** 하루 횟수를 1 올리고 올린 값을 돌려준다. 처음 센 때부터 24시간 뒤 초기화된다. */
+async function countDaily(redis: Redis, key: string): Promise<number> {
+  const used = await redis.incr(key);
+  if (used === 1) await redis.expire(key, DAILY_WINDOW_SECONDS);
+  return used;
+}
 
 /**
  * Meshy 3D 생성을 비동기로 처리한다. 요청 안에서는 Meshy 작업 생성(과금 시점)만 하고,
@@ -98,6 +109,7 @@ export class MeshyService {
       MeshyGenerationResult
     >,
     private readonly meshyPrompt: MeshyPromptService,
+    private readonly userService: UserService,
   ) {}
 
   async startFromText(
@@ -275,15 +287,25 @@ export class MeshyService {
       });
     }
 
-    // 유료 생성 남용을 막는 사용자별 하루 상한. 409(진행 중)로 막힌 요청은 세지 않는다.
-    const limit = Number(this.configService.get('MESHY_DAILY_LIMIT')) || 10;
-    const used = await redis.incr(dailyKey(userId));
-    if (used === 1) await redis.expire(dailyKey(userId), DAILY_WINDOW_SECONDS);
-    if (used > limit) {
-      await redis.decr(dailyKey(userId));
+    // 유료 생성 남용을 막는 사용자별·전체 하루 상한. 409(진행 중)로 막힌 요청은 세지 않는다.
+    const user = await this.userService.findById(userId);
+    const userDailyKey = user ? dailyKey(user.email) : `meshy-daily:${userId}`;
+    const rollback = async () => {
+      await redis.decr(userDailyKey);
+      await redis.decr(GLOBAL_DAILY_KEY);
       await redis.eval(RELEASE_IF_MATCHES, 1, key, marker);
+    };
+    const limit = Number(this.configService.get('MESHY_DAILY_LIMIT')) || 10;
+    const globalLimit =
+      Number(this.configService.get('MESHY_GLOBAL_DAILY_LIMIT')) || 100;
+    const used = await countDaily(redis, userDailyKey);
+    const globalUsed = await countDaily(redis, GLOBAL_DAILY_KEY);
+    if (used > limit || globalUsed > globalLimit) {
+      await rollback();
       throw new HttpException(
-        `3D 생성은 하루 ${limit}회까지 가능합니다.`,
+        used > limit
+          ? `3D 생성은 하루 ${limit}회까지 가능합니다.`
+          : '오늘은 3D 생성 요청이 많아 더 만들 수 없습니다. 내일 다시 시도해 주세요.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
@@ -292,8 +314,7 @@ export class MeshyService {
     try {
       meshyTaskId = await createMeshyTask();
     } catch (error) {
-      await redis.decr(dailyKey(userId));
-      await redis.eval(RELEASE_IF_MATCHES, 1, key, marker);
+      await rollback();
       throw error;
     }
     this.logger.log(`Meshy ${kind} 작업 생성: ${meshyTaskId}`);

@@ -1,14 +1,25 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
+import Redis from 'ioredis';
 import { Repository } from 'typeorm';
+import { canonicalEmail } from '../../auth/canonical-email';
+import { REDIS_CLIENT } from '../../auth/infrastructure/redis/redis.provider';
 import { FilesService } from '../../files/application/files.service';
 import { QueueService } from '../../queue/application/queue.service';
+import { UserService } from '../../user/application/user.service';
 import { ChatAiService, toBase64DataUri } from './chat-ai.service';
 import { ChatMessage } from '../entities/chat-message.entity';
 
 const GENERATE_STARTED_MESSAGE = '3D 출력을 시작했습니다.';
+const DAILY_WINDOW_SECONDS = 24 * 60 * 60;
 
 export interface ChatResult {
   chatId: string;
@@ -43,6 +54,8 @@ export class ChatService {
     private readonly filesService: FilesService,
     private readonly queueService: QueueService,
     private readonly configService: ConfigService,
+    private readonly userService: UserService,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis,
   ) {}
 
   /**
@@ -54,6 +67,7 @@ export class ChatService {
     message: string,
     image?: Express.Multer.File,
   ): Promise<ChatResult> {
+    const dailyKey = await this.claimDailyChat(userId);
     let imageDataUri: string | undefined;
     let imageUrl: string | null = null;
 
@@ -108,6 +122,7 @@ export class ChatService {
     } catch (error) {
       // 답을 못 만들었으면 질문만 남지 않게 지운다(다시 보내면 중복 질문이 쌓이지 않도록).
       await this.chatMessageRepository.delete(userRow.chatId);
+      await this.redis.decr(dailyKey);
       throw error;
     }
 
@@ -122,6 +137,26 @@ export class ChatService {
     );
 
     return { chatId: assistantRow.chatId, jobId: null, reply };
+  }
+
+  /**
+   * OpenAI 대화 남용을 막는 하루 상한(CHAT_DAILY_LIMIT, 기본 100). 별칭 메일·재가입으로 피하지 못하게
+   * 정규화한 이메일로 세며, 첫 요청부터 24시간 뒤 초기화된다. 센 키를 돌려준다(실패 시 되돌리기용).
+   */
+  private async claimDailyChat(userId: string): Promise<string> {
+    const user = await this.userService.findById(userId);
+    const key = `chat-daily:${user ? canonicalEmail(user.email) : userId}`;
+    const limit = Number(this.configService.get('CHAT_DAILY_LIMIT')) || 100;
+    const used = await this.redis.incr(key);
+    if (used === 1) await this.redis.expire(key, DAILY_WINDOW_SECONDS);
+    if (used > limit) {
+      await this.redis.decr(key);
+      throw new HttpException(
+        `AI 대화는 하루 ${limit}회까지 가능합니다. 내일 다시 시도해 주세요.`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    return key;
   }
 
   /**

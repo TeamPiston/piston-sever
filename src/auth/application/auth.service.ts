@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   Logger,
@@ -22,21 +24,49 @@ import {
   JWT_REFRESH_SECRET,
 } from '../infrastructure/jwt/jwt-secrets.provider';
 import {
+  loginFailureKey,
   passwordResetKey,
   passwordResetUserKey,
+  pendingRefreshTokenKey,
+  previousRefreshTokenKey,
   refreshTokenKey,
+  verificationAttemptsKey,
   verificationCodeKey,
 } from '../infrastructure/redis/redis-keys';
 import { REDIS_CLIENT } from '../infrastructure/redis/redis.provider';
+import type { RefreshTokenMatch } from '../strategies/refresh-token.strategy';
 import { JwtPayload } from '../types/jwt-payload.interface';
 
 const VERIFICATION_CODE_TTL_SECONDS = 5 * 60;
 const PASSWORD_RESET_TTL_SECONDS = 30 * 60;
 const REFRESH_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+/** 교체된 리프레시 토큰을 여러 탭의 동시 재발급용으로 더 받아 주는 시간(새 리프레시 토큰은 주지 않는다). */
+const REFRESH_TOKEN_GRACE_SECONDS = 60;
+const LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60;
 const ACCESS_TOKEN_EXPIRES_IN = '15m';
 const REFRESH_TOKEN_EXPIRES_IN = '7d';
 const BCRYPT_SALT_ROUNDS = 10;
 const NO_ACCOUNT_MESSAGE = '입력한 이메일로 가입된 계정이 없습니다.';
+const LOGIN_FAILED_MESSAGE = '아이디 또는 비밀번호가 올바르지 않습니다.';
+
+/**
+ * 리프레시 토큰 교체(KEYS: current, pending, previous / ARGV: 맞은 칸, 맞은 해시, 새 해시, TTL, 유예).
+ * - current로 왔고 아직 안 쓴 새 토큰이 없으면 새 토큰을 pending에 둔다. 쓰던 토큰은 계속 유효하다
+ *   (새 토큰을 버리는 이전 클라이언트도 그대로 동작한다).
+ * - pending(새 토큰)으로 왔으면 그 토큰을 current로 올리고, 쓰던 토큰은 previous로 옮겨 유예 뒤 무효로 한다.
+ * 저장값이 검증한 그대로일 때만 바꿔, 동시에 온 재발급 중 하나만 교체한다(나머지는 액세스 토큰만 받는다).
+ */
+const ROTATE_REFRESH_TOKEN = `if ARGV[1] == 'current' then
+  if redis.call('get', KEYS[1]) ~= ARGV[2] or redis.call('exists', KEYS[2]) == 1 then return 0 end
+  redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4])
+  return 1
+end
+if redis.call('get', KEYS[2]) ~= ARGV[2] then return 0 end
+local old = redis.call('get', KEYS[1])
+if old then redis.call('set', KEYS[3], old, 'EX', ARGV[5]) end
+redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[4])
+redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4])
+return 1`;
 
 /**
  * 회원가입, 로그인, 아이디/비밀번호 찾기 및 JWT 발급/재발급/폐기를 담당하는 인증 서비스.
@@ -74,6 +104,7 @@ export class AuthService {
       'EX',
       VERIFICATION_CODE_TTL_SECONDS,
     );
+    await this.redis.del(verificationAttemptsKey(email));
     await this.mailService.sendVerificationCode(email, code);
   }
 
@@ -98,6 +129,7 @@ export class AuthService {
 
     const storedCode = await this.redis.get(verificationCodeKey(email));
     if (!storedCode || storedCode !== dto.code) {
+      if (storedCode) await this.countWrongCode(email);
       throw new UnauthorizedException(
         '인증코드가 일치하지 않거나 만료되었습니다.',
       );
@@ -115,7 +147,29 @@ export class AuthService {
       }
       throw error;
     }
-    await this.redis.del(verificationCodeKey(email));
+    await this.redis.del(
+      verificationCodeKey(email),
+      verificationAttemptsKey(email),
+    );
+  }
+
+  /**
+   * 인증코드를 틀린 횟수를 센다. VERIFICATION_MAX_ATTEMPTS(기본 5)번째로 틀리면
+   * 코드를 지워 더 맞혀 볼 수 없게 하고, 새 코드를 요청하라고 알린다.
+   */
+  private async countWrongCode(email: string): Promise<void> {
+    const key = verificationAttemptsKey(email);
+    const attempts = await this.redis.incr(key);
+    if (attempts === 1) {
+      await this.redis.expire(key, VERIFICATION_CODE_TTL_SECONDS);
+    }
+    const max =
+      Number(this.configService.get('VERIFICATION_MAX_ATTEMPTS')) || 5;
+    if (attempts < max) return;
+    await this.redis.del(verificationCodeKey(email), key);
+    throw new UnauthorizedException(
+      `인증코드를 ${max}회 잘못 입력해 코드가 만료되었습니다. 인증코드를 다시 요청해 주세요.`,
+    );
   }
 
   /**
@@ -143,7 +197,7 @@ export class AuthService {
     if (!user) throw new NotFoundException(NO_ACCOUNT_MESSAGE);
 
     const token = randomBytes(24).toString('base64url');
-    const tokenHash = hashResetToken(token);
+    const tokenHash = hashToken(token);
     const previousHash = await this.redis.get(
       passwordResetUserKey(user.userId),
     );
@@ -176,9 +230,7 @@ export class AuthService {
    */
   async resetPassword(token: string, newPassword: string): Promise<void> {
     // GETDEL로 꺼내는 동시에 지워 같은 토큰의 동시·재사용을 막는다.
-    const userId = await this.redis.getdel(
-      passwordResetKey(hashResetToken(token)),
-    );
+    const userId = await this.redis.getdel(passwordResetKey(hashToken(token)));
     if (!userId) {
       throw new BadRequestException(
         '재설정 코드가 올바르지 않거나 만료되었습니다.',
@@ -202,22 +254,31 @@ export class AuthService {
   /**
    * 아이디/비밀번호를 검증하여 로그인을 처리하고, 새 세션 ID로 액세스/리프레시 토큰 쌍을 발급한다.
    * 아이디가 없거나 비밀번호가 일치하지 않으면 `UnauthorizedException`을 던진다.
+   * 한 아이디로 15분 안에 LOGIN_MAX_FAILURES(기본 10)번 실패하면 그 창이 지날 때까지 429로 막는다.
+   * 계정 존재 여부가 드러나지 않도록 없는 아이디도 같은 방식으로 센다.
    */
   async login(
     dto: LoginDto,
   ): Promise<{ accessToken: string; refreshToken: string }> {
-    const user = await this.userService.findByLoginId(dto.id);
-    if (!user) {
-      throw new UnauthorizedException(
-        '아이디 또는 비밀번호가 올바르지 않습니다.',
+    const failureKey = loginFailureKey(dto.id);
+    const maxFailures =
+      Number(this.configService.get('LOGIN_MAX_FAILURES')) || 10;
+    if (Number(await this.redis.get(failureKey)) >= maxFailures) {
+      throw new HttpException(
+        '로그인에 여러 번 실패해 잠시 막혔습니다. 15분 뒤 다시 시도해 주세요.',
+        HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    if (!(await bcrypt.compare(dto.password, user.password))) {
-      throw new UnauthorizedException(
-        '아이디 또는 비밀번호가 올바르지 않습니다.',
-      );
+    const user = await this.userService.findByLoginId(dto.id);
+    if (!user || !(await bcrypt.compare(dto.password, user.password))) {
+      const failures = await this.redis.incr(failureKey);
+      if (failures === 1) {
+        await this.redis.expire(failureKey, LOGIN_FAILURE_WINDOW_SECONDS);
+      }
+      throw new UnauthorizedException(LOGIN_FAILED_MESSAGE);
     }
+    await this.redis.del(failureKey);
 
     return this.issueTokens({
       sub: user.userId,
@@ -227,17 +288,43 @@ export class AuthService {
   }
 
   /**
-   * 기존 페이로드(사용자/세션 정보)로 새 액세스 토큰만 재발급한다.
+   * 새 액세스 토큰과 새 리프레시 토큰을 발급한다. 쓰던 리프레시 토큰은 새 토큰이 처음 쓰일 때 무효가 된다.
+   * 새 토큰을 저장하지 않는 이전 클라이언트는 쓰던 토큰으로 계속 재발급받는다(교체 없이 이전과 같음).
+   * `match`는 RefreshTokenStrategy가 검증한 결과다. null(직전 토큰의 유예 사용)이거나, 아직 안 쓴 새 토큰이
+   * 이미 있거나, 동시에 온 다른 재발급이 먼저 교체했으면 액세스 토큰만 준다.
    */
-  async reissue(payload: JwtPayload): Promise<{ accessToken: string }> {
-    return { accessToken: await this.signAccessToken(payload) };
+  async reissue(
+    payload: JwtPayload,
+    match: RefreshTokenMatch,
+  ): Promise<{ accessToken: string; refreshToken?: string }> {
+    const accessToken = await this.signAccessToken(payload);
+    if (!match) return { accessToken };
+
+    const refreshToken = await this.signRefreshToken(payload);
+    const rotated = await this.redis.eval(
+      ROTATE_REFRESH_TOKEN,
+      3,
+      refreshTokenKey(payload.sub, payload.sessionId),
+      pendingRefreshTokenKey(payload.sub, payload.sessionId),
+      previousRefreshTokenKey(payload.sub, payload.sessionId),
+      match.slot,
+      match.hash,
+      hashToken(refreshToken),
+      REFRESH_TOKEN_TTL_SECONDS,
+      REFRESH_TOKEN_GRACE_SECONDS,
+    );
+    return rotated === 1 ? { accessToken, refreshToken } : { accessToken };
   }
 
   /**
    * 지정한 사용자/세션에 해당하는 리프레시 토큰을 Redis에서 삭제하여 로그아웃 처리한다.
    */
   async logout(userId: string, sessionId: string): Promise<void> {
-    await this.redis.del(refreshTokenKey(userId, sessionId));
+    await this.redis.del(
+      refreshTokenKey(userId, sessionId),
+      pendingRefreshTokenKey(userId, sessionId),
+      previousRefreshTokenKey(userId, sessionId),
+    );
   }
 
   /**
@@ -258,24 +345,27 @@ export class AuthService {
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const [accessToken, refreshToken] = await Promise.all([
       this.signAccessToken(payload),
-      this.jwtService.signAsync(payload, {
-        secret: this.refreshTokenSecret,
-        expiresIn: REFRESH_TOKEN_EXPIRES_IN,
-      }),
+      this.signRefreshToken(payload),
     ]);
 
-    const hashedRefreshToken = await bcrypt.hash(
-      refreshToken,
-      BCRYPT_SALT_ROUNDS,
-    );
+    // bcrypt는 앞 72바이트만 보므로 같은 세션의 JWT끼리 구분하지 못한다. 엔트로피가 큰 토큰이라 SHA-256으로 충분하다.
     await this.redis.set(
       refreshTokenKey(payload.sub, payload.sessionId),
-      hashedRefreshToken,
+      hashToken(refreshToken),
       'EX',
       REFRESH_TOKEN_TTL_SECONDS,
     );
 
     return { accessToken, refreshToken };
+  }
+
+  /** jti를 넣어 같은 초에 다시 발급해도 이전 토큰과 다른 값이 되게 한다(교체 판별용). */
+  private signRefreshToken(payload: JwtPayload): Promise<string> {
+    return this.jwtService.signAsync(payload, {
+      secret: this.refreshTokenSecret,
+      expiresIn: REFRESH_TOKEN_EXPIRES_IN,
+      jwtid: randomUUID(),
+    });
   }
 
   private signAccessToken(payload: JwtPayload): Promise<string> {
@@ -290,8 +380,8 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-/** Redis가 유출돼도 토큰을 쓸 수 없도록 원문 대신 해시를 키로 저장한다. */
-function hashResetToken(token: string): string {
+/** Redis가 유출돼도 토큰을 쓸 수 없도록 원문 대신 해시를 저장한다(재설정·리프레시 토큰). */
+export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 

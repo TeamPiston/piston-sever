@@ -15,7 +15,10 @@ import {
   jwtRefreshSecretProvider,
 } from './infrastructure/jwt/jwt-secrets.provider';
 import { MailService } from './infrastructure/mail/mail.service';
-import { redisProvider } from './infrastructure/redis/redis.provider';
+import {
+  REDIS_CLIENT,
+  redisProvider,
+} from './infrastructure/redis/redis.provider';
 import { AccessTokenStrategy } from './strategies/access-token.strategy';
 import { RefreshTokenStrategy } from './strategies/refresh-token.strategy';
 
@@ -46,6 +49,6 @@ import { RefreshTokenStrategy } from './strategies/refresh-token.strategy';
     { provide: APP_GUARD, useClass: AccessTokenGuard },
     { provide: APP_GUARD, useClass: UserThrottlerGuard },
   ],
-  exports: [AccessTokenGuard, AuthService],
+  exports: [AccessTokenGuard, AuthService, REDIS_CLIENT],
 })
 export class AuthModule {}

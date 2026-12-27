@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module';
 import { FilesModule } from '../files/files.module';
 import { OpenaiModule } from '../openai/openai.module';
 import { QueueModule } from '../queue/queue.module';
+import { UserModule } from '../user/user.module';
 import { ChatAiService } from './application/chat-ai.service';
 import { ChatService } from './application/chat.service';
 import { ChatController } from './chat.controller';
@@ -17,6 +19,8 @@ import { ChatMessage } from './entities/chat-message.entity';
     QueueModule,
     OpenaiModule,
     FilesModule,
+    AuthModule,
+    UserModule,
   ],
   controllers: [ChatController],
   providers: [ChatService, ChatAiService],
