@@ -41,8 +41,18 @@ export function refreshTokenKey(userId: string, sessionId: string): string {
 }
 
 /**
- * 교체 직전 리프레시 토큰의 해시를 잠깐 보관할 Redis 키. 여러 탭이 동시에 재발급할 때 쓴다.
+ * 발급했지만 클라이언트가 아직 쓰지 않은 새 리프레시 토큰의 해시를 저장할 Redis 키.
  * `refresh-token:{userId}:*` 패턴에 걸려 전체 세션 폐기 때 함께 지워진다.
+ */
+export function pendingRefreshTokenKey(
+  userId: string,
+  sessionId: string,
+): string {
+  return `${refreshTokenKey(userId, sessionId)}:pending`;
+}
+
+/**
+ * 교체 직전 리프레시 토큰의 해시를 잠깐 보관할 Redis 키. 여러 탭이 동시에 재발급할 때 쓴다.
  */
 export function previousRefreshTokenKey(
   userId: string,

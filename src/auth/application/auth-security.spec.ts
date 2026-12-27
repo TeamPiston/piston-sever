@@ -28,17 +28,29 @@ function fakeRedis() {
       return Promise.resolve(Number(store.get(key)));
     },
     expire: () => Promise.resolve(1),
+    /** ROTATE_REFRESH_TOKEN 스크립트와 같은 동작. */
     eval: (
       _script: string,
       _n: number,
-      key: string,
-      previousKey: string,
-      expected: string,
+      current: string,
+      pending: string,
+      previous: string,
+      slot: string,
+      hash: string,
       next: string,
     ) => {
-      if (store.get(key) !== expected) return Promise.resolve(0);
-      store.set(key, next);
-      store.set(previousKey, expected);
+      if (slot === 'current') {
+        if (store.get(current) !== hash || store.has(pending)) {
+          return Promise.resolve(0);
+        }
+        store.set(pending, next);
+        return Promise.resolve(1);
+      }
+      if (store.get(pending) !== hash) return Promise.resolve(0);
+      const old = store.get(current);
+      if (old) store.set(previous, old);
+      store.set(current, hash);
+      store.set(pending, next);
       return Promise.resolve(1);
     },
   };
@@ -156,98 +168,79 @@ describe('AuthService 보안 제한', () => {
   });
 
   describe('리프레시 토큰 교체', () => {
-    it('재발급마다 새 리프레시 토큰을 주고 이전 토큰은 유예 시간 동안 액세스 토큰만 받는다', async () => {
-      const { refreshToken: first } = await service.login({
-        id: 'kim',
-        password: 'right-pw!',
-      });
-      const user = await validate(first);
-      const reissued = await service.reissue(
-        payloadOf(first),
-        user.currentHash,
-      );
-      expect(reissued.refreshToken).toBeDefined();
-      expect(reissued.refreshToken).not.toBe(first);
-      await expect(validate(reissued.refreshToken!)).resolves.toMatchObject({
-        currentHash: expect.any(String) as unknown,
-      });
+    const login = async () =>
+      (await service.login({ id: 'kim', password: 'right-pw!' })).refreshToken;
+    const reissueWith = async (token: string) =>
+      service.reissue(payloadOf(token), (await validate(token)).match);
+    const sessionKey = (token: string) =>
+      `refresh-token:1:${sessionIdOf(token)}`;
 
-      // 다른 탭이 같은 이전 토큰으로 동시에 재발급: 교체하지 않고 액세스 토큰만 준다.
-      const late = await validate(first);
-      expect(late.currentHash).toBeNull();
-      const lateResult = await service.reissue(payloadOf(first), null);
-      expect(Object.keys(lateResult)).toEqual(['accessToken']);
+    it('새 리프레시 토큰을 버리는 이전 클라이언트도 쓰던 토큰으로 계속 재발급받는다', async () => {
+      const first = await login();
+
+      const one = await reissueWith(first);
+      expect(one.refreshToken).toBeDefined();
+      expect(one.refreshToken).not.toBe(first);
+      // 새 토큰을 쓰지 않았으니 쓰던 토큰은 유효하고, 새 토큰을 또 만들지 않는다.
+      for (let i = 0; i < 3; i += 1) {
+        await expect(reissueWith(first)).resolves.not.toHaveProperty(
+          'refreshToken',
+        );
+      }
     });
 
-    it('검증 뒤 다른 요청이 먼저 교체했으면 새 리프레시 토큰을 주지 않는다', async () => {
-      const { refreshToken } = await service.login({
-        id: 'kim',
-        password: 'right-pw!',
-      });
-      const user = await validate(refreshToken);
-      await service.reissue(payloadOf(refreshToken), user.currentHash);
+    it('새 토큰을 쓰면 쓰던 토큰은 유예 시간 뒤 무효가 되고, 다시 쓰이면 세션을 폐기한다', async () => {
+      const first = await login();
+      const second = (await reissueWith(first)).refreshToken!;
 
+      const third = (await reissueWith(second)).refreshToken;
+      expect(third).toBeDefined();
+      // 다른 탭이 같은 직전 토큰으로 동시에 재발급: 유예 시간 동안은 액세스 토큰만 준다.
+      await expect(validate(first)).resolves.toMatchObject({ match: null });
+      expect(Object.keys(await reissueWith(first))).toEqual(['accessToken']);
+
+      redis.store.delete(`${sessionKey(first)}:previous`); // 유예 시간 만료
+      await expect(validate(first)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(redis.store.has(sessionKey(first))).toBe(false);
+      await expect(validate(third!)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
+    it('동시에 온 재발급 중 하나만 교체한다', async () => {
+      const first = await login();
+      const second = (await reissueWith(first)).refreshToken!;
+      const match = (await validate(second)).match;
+
+      await service.reissue(payloadOf(second), match);
       await expect(
-        service.reissue(payloadOf(refreshToken), user.currentHash),
+        service.reissue(payloadOf(second), match),
       ).resolves.not.toHaveProperty('refreshToken');
     });
 
-    it('유예 시간이 지난 이전 토큰이 다시 쓰이면 401이고 그 세션을 폐기한다', async () => {
-      const { refreshToken: first } = await service.login({
-        id: 'kim',
-        password: 'right-pw!',
-      });
-      const { refreshToken: second } = await service.reissue(
-        payloadOf(first),
-        (await validate(first)).currentHash,
-      );
-      const sessionKey = `refresh-token:1:${sessionIdOf(first)}`;
-      redis.store.delete(`${sessionKey}:previous`); // 유예 시간 만료
+    it('배포 전에 bcrypt 해시로 저장된 세션도 받아 주고, 새 토큰을 쓰면 SHA-256으로 바뀐다', async () => {
+      const first = await login();
+      redis.store.set(sessionKey(first), await bcrypt.hash(first, 4));
 
-      await expect(validate(first)).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
-      expect(redis.store.has(sessionKey)).toBe(false);
-      await expect(validate(second!)).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
+      const second = (await reissueWith(first)).refreshToken!;
+      expect(second).toBeDefined();
+      await reissueWith(second);
+      expect(redis.store.get(sessionKey(first))).not.toMatch(/^\$2/);
     });
 
-    it('배포 전에 bcrypt 해시로 저장된 세션도 받아 주고 재발급 때 교체한다', async () => {
-      const { refreshToken } = await service.login({
-        id: 'kim',
-        password: 'right-pw!',
-      });
-      const sessionKey = `refresh-token:1:${sessionIdOf(refreshToken)}`;
-      redis.store.set(sessionKey, await bcrypt.hash(refreshToken, 4));
-
-      const user = await validate(refreshToken);
-      const { refreshToken: next } = await service.reissue(
-        payloadOf(refreshToken),
-        user.currentHash,
-      );
-      expect(next).toBeDefined();
-      expect(redis.store.get(sessionKey)).not.toMatch(/^\$2/);
-    });
-
-    it('로그아웃하면 현재·이전 리프레시 토큰이 모두 무효가 된다', async () => {
-      const { refreshToken: first } = await service.login({
-        id: 'kim',
-        password: 'right-pw!',
-      });
-      const { refreshToken: second } = await service.reissue(
-        payloadOf(first),
-        (await validate(first)).currentHash,
-      );
+    it('로그아웃하면 쓰던 토큰과 새 토큰이 모두 무효가 된다', async () => {
+      const first = await login();
+      const second = (await reissueWith(first)).refreshToken!;
 
       await service.logout('1', sessionIdOf(first));
 
-      await expect(validate(first)).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
-      await expect(validate(second!)).rejects.toBeInstanceOf(
-        UnauthorizedException,
-      );
+      for (const token of [first, second]) {
+        await expect(validate(token)).rejects.toBeInstanceOf(
+          UnauthorizedException,
+        );
+      }
     });
   });
 });

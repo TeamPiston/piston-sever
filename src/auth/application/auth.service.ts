@@ -27,12 +27,14 @@ import {
   loginFailureKey,
   passwordResetKey,
   passwordResetUserKey,
+  pendingRefreshTokenKey,
   previousRefreshTokenKey,
   refreshTokenKey,
   verificationAttemptsKey,
   verificationCodeKey,
 } from '../infrastructure/redis/redis-keys';
 import { REDIS_CLIENT } from '../infrastructure/redis/redis.provider';
+import type { RefreshTokenMatch } from '../strategies/refresh-token.strategy';
 import { JwtPayload } from '../types/jwt-payload.interface';
 
 const VERIFICATION_CODE_TTL_SECONDS = 5 * 60;
@@ -48,12 +50,22 @@ const NO_ACCOUNT_MESSAGE = '입력한 이메일로 가입된 계정이 없습니
 const LOGIN_FAILED_MESSAGE = '아이디 또는 비밀번호가 올바르지 않습니다.';
 
 /**
- * 저장된 해시가 검증한 그 토큰의 것일 때만 새 해시로 바꾸고 이전 해시를 잠깐 남긴다.
- * 동시에 온 재발급 중 하나만 교체해, 나머지가 받은 토큰이 바로 무효가 되는 일을 막는다.
+ * 리프레시 토큰 교체(KEYS: current, pending, previous / ARGV: 맞은 칸, 맞은 해시, 새 해시, TTL, 유예).
+ * - current로 왔고 아직 안 쓴 새 토큰이 없으면 새 토큰을 pending에 둔다. 쓰던 토큰은 계속 유효하다
+ *   (새 토큰을 버리는 이전 클라이언트도 그대로 동작한다).
+ * - pending(새 토큰)으로 왔으면 그 토큰을 current로 올리고, 쓰던 토큰은 previous로 옮겨 유예 뒤 무효로 한다.
+ * 저장값이 검증한 그대로일 때만 바꿔, 동시에 온 재발급 중 하나만 교체한다(나머지는 액세스 토큰만 받는다).
  */
-const ROTATE_REFRESH_TOKEN = `if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
-redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[3])
-redis.call('set', KEYS[2], ARGV[1], 'EX', ARGV[4])
+const ROTATE_REFRESH_TOKEN = `if ARGV[1] == 'current' then
+  if redis.call('get', KEYS[1]) ~= ARGV[2] or redis.call('exists', KEYS[2]) == 1 then return 0 end
+  redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4])
+  return 1
+end
+if redis.call('get', KEYS[2]) ~= ARGV[2] then return 0 end
+local old = redis.call('get', KEYS[1])
+if old then redis.call('set', KEYS[3], old, 'EX', ARGV[5]) end
+redis.call('set', KEYS[1], ARGV[2], 'EX', ARGV[4])
+redis.call('set', KEYS[2], ARGV[3], 'EX', ARGV[4])
 return 1`;
 
 /**
@@ -276,24 +288,27 @@ export class AuthService {
   }
 
   /**
-   * 새 액세스 토큰과 새 리프레시 토큰을 발급하고, 쓴 리프레시 토큰은 무효로 만든다(교체).
-   * `currentHash`는 RefreshTokenStrategy가 검증한 저장 해시다. null(방금 교체된 토큰의 유예 사용)이거나
-   * 동시에 온 다른 재발급이 먼저 교체했으면 액세스 토큰만 준다. 클라이언트는 저장된 리프레시 토큰을 유지한다.
+   * 새 액세스 토큰과 새 리프레시 토큰을 발급한다. 쓰던 리프레시 토큰은 새 토큰이 처음 쓰일 때 무효가 된다.
+   * 새 토큰을 저장하지 않는 이전 클라이언트는 쓰던 토큰으로 계속 재발급받는다(교체 없이 이전과 같음).
+   * `match`는 RefreshTokenStrategy가 검증한 결과다. null(직전 토큰의 유예 사용)이거나, 아직 안 쓴 새 토큰이
+   * 이미 있거나, 동시에 온 다른 재발급이 먼저 교체했으면 액세스 토큰만 준다.
    */
   async reissue(
     payload: JwtPayload,
-    currentHash: string | null,
+    match: RefreshTokenMatch,
   ): Promise<{ accessToken: string; refreshToken?: string }> {
     const accessToken = await this.signAccessToken(payload);
-    if (!currentHash) return { accessToken };
+    if (!match) return { accessToken };
 
     const refreshToken = await this.signRefreshToken(payload);
     const rotated = await this.redis.eval(
       ROTATE_REFRESH_TOKEN,
-      2,
+      3,
       refreshTokenKey(payload.sub, payload.sessionId),
+      pendingRefreshTokenKey(payload.sub, payload.sessionId),
       previousRefreshTokenKey(payload.sub, payload.sessionId),
-      currentHash,
+      match.slot,
+      match.hash,
       hashToken(refreshToken),
       REFRESH_TOKEN_TTL_SECONDS,
       REFRESH_TOKEN_GRACE_SECONDS,
@@ -307,6 +322,7 @@ export class AuthService {
   async logout(userId: string, sessionId: string): Promise<void> {
     await this.redis.del(
       refreshTokenKey(userId, sessionId),
+      pendingRefreshTokenKey(userId, sessionId),
       previousRefreshTokenKey(userId, sessionId),
     );
   }
