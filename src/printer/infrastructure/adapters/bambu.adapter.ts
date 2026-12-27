@@ -2,6 +2,7 @@ import { Client as FtpClient } from 'basic-ftp';
 import mqtt from 'mqtt';
 import { Readable } from 'stream';
 import { PrinterPort } from '../../domain/ports/printer.port';
+import { safeLookup } from '../safe-address';
 
 export class BambuAdapter implements PrinterPort {
   constructor(
@@ -19,7 +20,7 @@ export class BambuAdapter implements PrinterPort {
         user: 'bblp',
         password: this.accessCode,
         secure: 'implicit',
-        secureOptions: { rejectUnauthorized: false },
+        secureOptions: { rejectUnauthorized: false, lookup: safeLookup },
       });
       await client.uploadFrom(Readable.from(gcode), filename);
     } finally {
@@ -122,6 +123,8 @@ export class BambuAdapter implements PrinterPort {
       password: this.accessCode,
       rejectUnauthorized: false,
       connectTimeout: 5000,
-    });
+      // 연결할 때 DNS 결과가 내부 주소면 막는다(tls.connect의 lookup 옵션).
+      lookup: safeLookup,
+    } as mqtt.IClientOptions);
   }
 }

@@ -16,6 +16,7 @@ import { UpdatePrinterDto } from '../dto/update-printer.dto';
 import { Printer } from '../entities/printer.entity';
 import { MoonrakerAdapter } from '../infrastructure/adapters/moonraker.adapter';
 import { PrinterAdapterFactory } from '../infrastructure/printer-adapter.factory';
+import { assertPublicPrinterAddress } from '../infrastructure/safe-address';
 
 @Injectable()
 export class PrinterService {
@@ -29,6 +30,7 @@ export class PrinterService {
   ) {}
 
   async register(userId: string, dto: CreatePrinterDto): Promise<Printer> {
+    await assertPublicPrinterAddress(dto.type, dto.url);
     const printer = this.printerRepository.create({
       ...dto,
       userId,
@@ -48,6 +50,7 @@ export class PrinterService {
   async testConnection(
     dto: CreatePrinterDto,
   ): Promise<{ status: 'online' | 'offline'; state: string }> {
+    await assertPublicPrinterAddress(dto.type, dto.url);
     let state = 'offline';
     try {
       state = await this.adapterFactory
@@ -90,6 +93,12 @@ export class PrinterService {
     dto: UpdatePrinterDto,
   ): Promise<Printer> {
     const printer = await this.findOneOwned(userId, printerId);
+    if (dto.url !== undefined || dto.type !== undefined) {
+      await assertPublicPrinterAddress(
+        dto.type ?? printer.type,
+        dto.url ?? printer.url,
+      );
+    }
     // 생략한 필드는 DTO에 undefined로 들어오므로 제외해 기존 값을 유지한다(null은 값 삭제).
     const changes = Object.fromEntries(
       Object.entries(dto).filter(([, value]) => value !== undefined),
