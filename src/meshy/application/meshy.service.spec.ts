@@ -4,6 +4,7 @@ import { Queue } from 'bullmq';
 import { Repository } from 'typeorm';
 import { ChatMessage } from '../../chat/entities/chat-message.entity';
 import { FilesService } from '../../files/application/files.service';
+import { UserService } from '../../user/application/user.service';
 import {
   MeshyApiClient,
   MeshyTaskResult,
@@ -58,6 +59,16 @@ describe('MeshyService', () => {
   let service: MeshyService;
 
   let chatMessages: { create: jest.Mock; save: jest.Mock };
+  const limits: Record<string, string> = {
+    MESHY_DAILY_LIMIT: '2',
+    MESHY_GLOBAL_DAILY_LIMIT: '3',
+  };
+  const config = { get: (key: string) => limits[key] } as ConfigService;
+  // 사용자 id 'a.b+1'은 이메일 a.b+1@gmail.com으로 둔다(같은 사람의 별칭).
+  const users = {
+    findById: (userId: string) =>
+      Promise.resolve({ email: `${userId}@gmail.com` }),
+  } as unknown as UserService;
 
   beforeEach(() => {
     redis = fakeRedis();
@@ -84,11 +95,12 @@ describe('MeshyService', () => {
       chatMessages as unknown as Repository<ChatMessage>,
       meshy as unknown as MeshyApiClient,
       files as unknown as FilesService,
-      { get: () => '2' } as unknown as ConfigService,
+      config,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
       {
         toEnglish: (text: string) => Promise.resolve(text),
       } as unknown as MeshyPromptService,
+      users,
     );
   });
 
@@ -113,9 +125,10 @@ describe('MeshyService', () => {
       chatMessages as unknown as Repository<ChatMessage>,
       meshy as unknown as MeshyApiClient,
       files as unknown as FilesService,
-      { get: () => '2' } as unknown as ConfigService,
+      config,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
       prompt as unknown as MeshyPromptService,
+      users,
     );
 
     await service.startFromText('7', '고양이 검은색 뽑아');
@@ -135,9 +148,10 @@ describe('MeshyService', () => {
       chatMessages as unknown as Repository<ChatMessage>,
       meshy as unknown as MeshyApiClient,
       files as unknown as FilesService,
-      { get: () => '2' } as unknown as ConfigService,
+      config,
       queue as unknown as Queue<MeshyGenerationJobData, MeshyGenerationResult>,
       prompt as unknown as MeshyPromptService,
+      users,
     );
     redis.store.set('meshy-active:7', 'task-0');
 
@@ -408,6 +422,36 @@ describe('MeshyService', () => {
     meshy.createTextTo3DTask.mockRejectedValueOnce(new Error('meshy down'));
 
     await expect(service.startFromText('u1', 'cube')).rejects.toThrow();
-    expect(redis.store.get('meshy-daily:u1')).toBe('0');
+    expect(redis.store.get('meshy-daily:u1@gmail.com')).toBe('0');
+    expect(redis.store.get('meshy-daily-global')).toBe('0');
+  });
+
+  it('Gmail 별칭(점·+)으로 가입한 계정도 같은 하루 횟수를 쓴다', async () => {
+    for (const userId of ['ab', 'a.b+1']) {
+      await service.startFromText(userId, 'cube');
+    }
+
+    await expect(service.startFromText('a.b+2', 'cube')).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(redis.store.get('meshy-daily:ab@gmail.com')).toBe('2');
+  });
+
+  it('전체 하루 상한(MESHY_GLOBAL_DAILY_LIMIT)을 넘으면 429이고 두 횟수를 돌려준다', async () => {
+    for (const userId of ['u1', 'u2', 'u3']) {
+      await service.startFromText(userId, 'cube');
+    }
+
+    const error = await service
+      .startFromText('u4', 'cube')
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      status: 429,
+      message: expect.stringContaining('내일 다시') as unknown,
+    });
+    expect(meshy.createTextTo3DTask).toHaveBeenCalledTimes(3);
+    expect(redis.store.get('meshy-daily:u4@gmail.com')).toBe('0');
+    expect(redis.store.get('meshy-daily-global')).toBe('3');
+    expect(redis.store.has('meshy-active:u4')).toBe(false);
   });
 });
