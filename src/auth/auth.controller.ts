@@ -81,7 +81,8 @@ export class AuthController {
   }
 
   /**
-   * 유효한 리프레시 토큰을 가진 사용자에게 새 액세스 토큰을 발급한다(`POST /reissue`).
+   * 유효한 리프레시 토큰을 가진 사용자에게 새 액세스 토큰과 새 리프레시 토큰을 발급한다(`POST /reissue`).
+   * 쓴 리프레시 토큰은 무효가 된다. 응답에 refreshToken이 없으면(동시 재발급) 기존 토큰을 그대로 쓴다.
    * `RefreshTokenGuard`로 보호되며, 인증된 사용자 정보는 `@CurrentUser()`로 주입받는다.
    */
   @Post('reissue')
@@ -95,13 +96,17 @@ export class AuthController {
       userId: string;
       loginId: string;
       sessionId: string;
+      currentHash: string | null;
     },
   ) {
-    return this.authService.reissue({
-      sub: user.userId,
-      loginId: user.loginId,
-      sessionId: user.sessionId,
-    });
+    return this.authService.reissue(
+      {
+        sub: user.userId,
+        loginId: user.loginId,
+        sessionId: user.sessionId,
+      },
+      user.currentHash,
+    );
   }
 
   /**
