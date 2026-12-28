@@ -46,22 +46,23 @@ describe('PrinterService 웹캠 스냅샷', () => {
 });
 
 describe('PrinterService 컬러 출력 칸', () => {
-  it('필라멘트가 꽂힌 PLA 칸만 고른다', async () => {
+  it('필라멘트가 꽂힌 PLA이고 출력할 도구가 연결된 칸만 고른다', async () => {
     const service = new PrinterService(
       {} as Repository<Printer>,
       {} as PrinterAdapterFactory,
       { get: () => 'http://printer' } as unknown as ConfigService,
     );
     jest.spyOn(service, 'getBoxSlots').mockResolvedValue([
-      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
-      { slot: 1, inserted: false, material: 'PLA', color: '#000000' },
-      { slot: 2, inserted: true, material: 'PETG', color: '#FAFAFA' },
-      { slot: 3, inserted: true, material: 'PLA', color: '#060606' },
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF', tool: 0 },
+      { slot: 1, inserted: false, material: 'PLA', color: '#000000', tool: 1 },
+      { slot: 2, inserted: true, material: 'PETG', color: '#FAFAFA', tool: 2 },
+      { slot: 3, inserted: true, material: 'PLA', color: '#060606', tool: 2 },
+      { slot: 4, inserted: true, material: 'PLA', color: '#FF0000' },
     ]);
 
     await expect(service.getColorSlots('7')).resolves.toEqual([
-      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
-      { slot: 3, inserted: true, material: 'PLA', color: '#060606' },
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF', tool: 0 },
+      { slot: 3, inserted: true, material: 'PLA', color: '#060606', tool: 2 },
     ]);
   });
 });

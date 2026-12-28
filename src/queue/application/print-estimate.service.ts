@@ -134,7 +134,7 @@ export class PrintEstimateService {
     id: string,
     base: string,
     options: PrintRequestOptions,
-    slots: { slot: number; color: string }[],
+    slots: { slot: number; color: string; tool: number }[],
   ): Promise<PrintEstimate> {
     const sizeMm = options.sizeMm ?? MODEL_SIZE_MM;
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'estimate-'));

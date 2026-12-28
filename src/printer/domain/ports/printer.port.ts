@@ -18,6 +18,11 @@ export interface BoxSlot {
   material: string;
   /** #RRGGBB */
   color: string;
+  /**
+   * 이 칸으로 출력하는 G-code 도구 번호(T0~T3). QIDI는 도구→칸 연결을 따로 저장하고(앱·화면에서 출력하면 바뀐다)
+   * G-code의 Tn을 그 연결대로 보낸다. 어느 도구도 이 칸을 가리키지 않으면 undefined(이 칸으로는 출력할 수 없다).
+   */
+  tool?: number;
 }
 
 export interface PrinterPort {

@@ -39,9 +39,9 @@ export class SlicerService {
     jobId: string,
     {
       support,
-      slot = 0,
+      tool = 0,
       settings,
-    }: { support?: boolean; slot?: number; settings?: PrintSettings } = {},
+    }: { support?: boolean; tool?: number; settings?: PrintSettings } = {},
   ): Promise<string> {
     const outputDir = await this.filesService.resolveOutputDir();
     const gcodePath = path.join(outputDir, `${jobId}.gcode`);
@@ -51,10 +51,11 @@ export class SlicerService {
       gcodePath,
       qidiSettings(support, settings),
     );
-    if (slot !== 0) {
+    // 시작 칸과 첫 도구를 고른 칸을 출력하는 도구 번호로 바꾼다(프린터가 그 도구를 연결된 칸으로 보낸다).
+    if (tool !== 0) {
       await fs.writeFile(
         gcodePath,
-        useBoxSlot(await fs.readFile(gcodePath, 'utf8'), slot),
+        useBoxSlot(await fs.readFile(gcodePath, 'utf8'), tool),
       );
     }
     this.logger.log(`슬라이싱 완료: ${gcodePath}`);
@@ -67,7 +68,7 @@ export class SlicerService {
    */
   async sliceColor(
     glb: Buffer,
-    slots: { slot: number; color: string }[],
+    slots: { slot: number; color: string; tool: number }[],
     jobId: string,
     sizeMm: number,
     support = false,
@@ -85,16 +86,17 @@ export class SlicerService {
     const template = JSON.parse(
       await fs.readFile(templatePath, 'utf8'),
     ) as Record<string, unknown>;
-    // 템플릿 필라멘트 n번 = Box n번 칸. 쓰지 않는 칸 색은 템플릿 값을 그대로 둔다.
+    // 템플릿 필라멘트 n번 = G-code 도구 T(n-1). 칸이 아니라 그 칸으로 출력하는 도구 번호에 색을 둔다.
+    // 쓰지 않는 필라멘트 색은 템플릿 값을 그대로 둔다.
     const boxColors: string[] = [];
-    for (const { slot, color } of slots) boxColors[slot] = color;
+    for (const { tool, color } of slots) boxColors[tool] = color;
     await fs.writeFile(
       threeMfPath,
       buildPainted3mf(
         orientForPrint(mesh.positions, sizeMm),
         mesh.indices,
         labels,
-        slots.map(({ slot }) => slot + 1),
+        slots.map(({ tool }) => tool + 1),
         projectSettingsFor(
           template,
           boxColors,
