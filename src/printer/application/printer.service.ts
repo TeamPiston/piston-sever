@@ -223,10 +223,14 @@ export class PrinterService {
     return (await adapter.getStatus()) !== 'offline';
   }
 
-  /** 컬러 출력에 쓸 칸: 필라멘트가 꽂힌 PLA만(PETG 등과 섞지 않는다). */
-  async getColorSlots(userId: string, printerId?: string): Promise<BoxSlot[]> {
+  /** 컬러 출력에 쓸 칸: 필라멘트가 꽂힌 PLA이고 출력할 도구가 연결된 칸만(PETG 등과 섞지 않는다). */
+  async getColorSlots(
+    userId: string,
+    printerId?: string,
+  ): Promise<(BoxSlot & { tool: number })[]> {
     return (await this.getBoxSlots(userId, printerId)).filter(
-      ({ inserted, material }) => inserted && material === 'PLA',
+      (slot): slot is BoxSlot & { tool: number } =>
+        slot.inserted && slot.material === 'PLA' && slot.tool !== undefined,
     );
   }
 

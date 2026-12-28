@@ -172,7 +172,7 @@ export class PrintJobProcessor extends WorkerHost {
         ? await this.sliceInColor(job.data, job.data.colorSourceKey)
         : await this.slicerService.slice(stlPath, String(printTaskId), {
             support: job.data.support,
-            slot: job.data.slot,
+            tool: await this.toolForSlot(job.data),
             settings: job.data.settings,
           });
       await job.updateData({ ...job.data, stage: 'print', gcodePath });
@@ -249,6 +249,20 @@ export class PrintJobProcessor extends WorkerHost {
     this.logger.log(`[${printTaskId}] 파이프라인 완료`);
   }
 
+  /** 단색 출력에 고른 칸을 출력하는 G-code 도구 번호. 칸을 고르지 않았으면 undefined(T0 그대로). */
+  private async toolForSlot(data: PrintJobData): Promise<number | undefined> {
+    if (data.slot === undefined) return undefined;
+    const slot = (
+      await this.printerService.getColorSlots(data.userId, data.printerId)
+    ).find((candidate) => candidate.slot === data.slot);
+    if (!slot) {
+      throw new UnrecoverableError(
+        `Box ${data.slot + 1}번 칸으로 출력할 수 없습니다. PLA 필라멘트가 꽂혀 있는지 확인해 주세요.`,
+      );
+    }
+    return slot.tool;
+  }
+
   /** 프린터 Box에 꽂힌 PLA 색만 써서 컬러로 자른다. */
   private async sliceInColor(
     data: PrintJobData,
@@ -264,7 +278,7 @@ export class PrintJobProcessor extends WorkerHost {
       );
     }
     this.logger.log(
-      `[${data.printTaskId}] 컬러 슬라이싱: ${slots.map(({ slot, color }) => `${slot + 1}번 ${color}`).join(', ')}`,
+      `[${data.printTaskId}] 컬러 슬라이싱: ${slots.map(({ slot, color, tool }) => `${slot + 1}번 ${color}(T${tool})`).join(', ')}`,
     );
     const glb = await this.filesService.downloadBuffer(colorSourceKey);
     return this.slicerService.sliceColor(

@@ -178,8 +178,8 @@ describe('PrintJobProcessor 출력 단계', () => {
 
   it('컬러 출력은 컬러용 Box 칸으로 GLB를 자른다', async () => {
     const slots = [
-      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF' },
-      { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9' },
+      { slot: 0, inserted: true, material: 'PLA', color: '#FFFFFF', tool: 0 },
+      { slot: 1, inserted: true, material: 'PLA', color: '#F2A7B9', tool: 1 },
     ];
     printerService.getColorSlots.mockResolvedValue(slots);
 
@@ -199,6 +199,45 @@ describe('PrintJobProcessor 출력 단계', () => {
       estimatedSeconds: 3600,
     });
     expect(slicerService.slice).not.toHaveBeenCalled();
+  });
+
+  const singleJob = (slot?: number) => {
+    const job = jobAt('slice');
+    job.data = { ...job.data, gcodePath: undefined, slot };
+    return job;
+  };
+
+  it('단색으로 고른 칸은 프린터가 그 칸으로 보내는 도구 번호로 자른다', async () => {
+    // 프린터 연결이 T2→4번 칸(slot3), T3→3번 칸(slot2)으로 바뀌어 있을 때 4번 칸을 고르면 T2로 출력한다.
+    printerService.getColorSlots.mockResolvedValue([
+      { slot: 2, inserted: true, material: 'PLA', color: '#898F8B', tool: 3 },
+      { slot: 3, inserted: true, material: 'PLA', color: '#060606', tool: 2 },
+    ]);
+    slicerService.slice.mockResolvedValue('/out/1.gcode');
+
+    await processor.process(singleJob(3));
+
+    expect(slicerService.slice).toHaveBeenCalledWith(
+      '/nonexistent/1.stl',
+      '1',
+      expect.objectContaining({ tool: 2 }),
+    );
+  });
+
+  it('칸을 고르지 않으면 도구를 바꾸지 않고, 고른 칸을 쓸 수 없으면 재시도 없이 실패시킨다', async () => {
+    slicerService.slice.mockResolvedValue('/out/1.gcode');
+    await processor.process(singleJob());
+    expect(slicerService.slice).toHaveBeenLastCalledWith(
+      '/nonexistent/1.stl',
+      '1',
+      expect.objectContaining({ tool: undefined }),
+    );
+    expect(printerService.getColorSlots).not.toHaveBeenCalled();
+
+    printerService.getColorSlots.mockResolvedValue([]);
+    await expect(processor.process(singleJob(1))).rejects.toBeInstanceOf(
+      UnrecoverableError,
+    );
   });
 
   it('Box에 PLA가 2개 미만이면 재시도 없이 실패시킨다', async () => {

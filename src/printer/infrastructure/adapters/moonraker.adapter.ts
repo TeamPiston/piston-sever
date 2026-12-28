@@ -95,15 +95,21 @@ export class MoonrakerAdapter implements PrinterPort {
     );
   }
 
-  /** QIDI 펌웨어의 box_extras에서 첫 번째 연결된 Box의 칸 정보를 읽는다. */
+  /** QIDI 펌웨어의 box_extras에서 첫 번째 연결된 Box의 칸 정보를, save_variables에서 도구→칸 연결을 읽는다. */
   async getBoxSlots(): Promise<BoxSlot[]> {
     const response = await this.http.get<{
-      result: { status: { box_extras?: { boxes?: QidiBox[] } } };
-    }>(`${this.url}/printer/objects/query?box_extras`, {
+      result: {
+        status: {
+          box_extras?: { boxes?: QidiBox[] };
+          save_variables?: { variables?: Record<string, unknown> };
+        };
+      };
+    }>(`${this.url}/printer/objects/query?box_extras&save_variables`, {
       headers: this.headers,
       timeout: 5000,
     });
-    return boxSlotsFrom(response.data.result.status.box_extras?.boxes ?? []);
+    const { box_extras, save_variables } = response.data.result.status;
+    return boxSlotsFrom(box_extras?.boxes ?? [], save_variables?.variables);
   }
 
   async getStatus(): Promise<string> {
@@ -129,13 +135,32 @@ interface QidiBox {
   [key: `box_inserted_${number}`]: number;
 }
 
-/** 연결된 첫 Box의 칸(0~3) 정보. box_inserted_N이 1이면 필라멘트가 꽂혀 있다. */
-export function boxSlotsFrom(boxes: QidiBox[]): BoxSlot[] {
+/**
+ * 연결된 첫 Box의 칸(0~3) 정보. box_inserted_N이 1이면 필라멘트가 꽂혀 있다.
+ * 도구 번호는 save_variables의 value_tN = 'slotK'(도구 N이 칸 K로 출력)에서 거꾸로 찾는다. 연결 정보가 없으면 칸 번호와 같다.
+ */
+export function boxSlotsFrom(
+  boxes: QidiBox[],
+  variables: Record<string, unknown> = {},
+): BoxSlot[] {
   const box = boxes.find((candidate) => candidate.is_online === 1);
+  const links = Object.entries(variables).flatMap(([key, value]) => {
+    const tool = /^value_t(\d+)$/.exec(key)?.[1];
+    const slot =
+      typeof value === 'string' ? /^slot(\d+)$/.exec(value)?.[1] : undefined;
+    return tool && slot ? [{ tool: Number(tool), slot: Number(slot) }] : [];
+  });
+  const toolFor = (slot: number) =>
+    links.length === 0
+      ? slot
+      : links
+          .filter((link) => link.slot === slot)
+          .sort((a, b) => a.tool - b.tool)[0]?.tool;
   return (box?.filament_info ?? []).map((info) => ({
     slot: info.index,
     inserted: box?.[`box_inserted_${info.index}`] === 1,
     material: info.filament_type,
     color: info.color_rgb_str?.[0] ?? '#FFFFFF',
+    tool: toolFor(info.index),
   }));
 }
